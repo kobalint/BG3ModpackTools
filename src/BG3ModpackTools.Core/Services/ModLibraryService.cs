@@ -882,6 +882,11 @@ public static class ModLibraryService
                 ModEntry chosen = candidates.FirstOrDefault(m =>
                     string.Equals(m.DisplayName, lsxEntry.Name, StringComparison.OrdinalIgnoreCase)) ?? candidates[0];
 
+                if (IsJsonCompanionMod(chosen))
+                {
+                    continue;
+                }
+
                 if (added.Add(chosen.Id))
                 {
                     orderedIds.Add(chosen.Id);
@@ -987,6 +992,7 @@ public static class ModLibraryService
 
         Bg3LoadOrderFile order = Bg3LoadOrderService.LoadOrderJson(jsonPath);
         var resolvedIds = new List<string>();
+        var companionOverridesFromJson = new List<string>();
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var missing = new List<string>();
 
@@ -997,6 +1003,12 @@ public static class ModLibraryService
 
         foreach (Bg3OrderEntry entry in order.Order)
         {
+            if (string.IsNullOrWhiteSpace(entry.Uuid) ||
+                Bg3LoadOrderService.IsBaseGameModule(entry.Uuid, string.Empty))
+            {
+                continue;
+            }
+
             if (!modsByUuid.TryGetValue(entry.Uuid, out List<ModEntry>? candidates) || candidates.Count == 0)
             {
                 missing.Add($"{entry.Name} ({entry.Uuid})");
@@ -1004,6 +1016,12 @@ public static class ModLibraryService
             }
 
             ModEntry chosen = ChooseProfileCandidate(entry, candidates);
+            if (IsJsonCompanionMod(chosen))
+            {
+                companionOverridesFromJson.Add(chosen.Id);
+                continue;
+            }
+
             if (seenIds.Add(chosen.Id))
             {
                 resolvedIds.Add(chosen.Id);
@@ -1018,6 +1036,14 @@ public static class ModLibraryService
         {
             // Syncing an existing profile from its linked BG3MM JSON: always keep companion loose mods & standalone overrides.
             foreach (string companionId in linkedCompanions)
+            {
+                if (seenIds.Add(companionId))
+                {
+                    resolvedIds.Add(companionId);
+                }
+            }
+
+            foreach (string companionId in companionOverridesFromJson)
             {
                 if (seenIds.Add(companionId))
                 {
@@ -1049,6 +1075,17 @@ public static class ModLibraryService
                 if (seenIds.Add(compMod.Id))
                 {
                     resolvedIds.Add(compMod.Id);
+                }
+            }
+
+            if (includeActiveStandaloneOverrides)
+            {
+                foreach (string companionId in companionOverridesFromJson)
+                {
+                    if (seenIds.Add(companionId))
+                    {
+                        resolvedIds.Add(companionId);
+                    }
                 }
             }
         }
@@ -1120,13 +1157,15 @@ public static class ModLibraryService
 
     /// <summary>
     /// Returns true if a mod is omitted from BG3ModManager's exported .json load order array
-    /// (LooseData, LooseGame, StandaloneOverride PAKs, or PAKs lacking meta.lsx / UUID).
+    /// and modsettings.lsx (LooseData, LooseGame, StandaloneOverride PAKs, PAKs lacking a valid GUID/meta.lsx, or base-game modules).
     /// </summary>
     public static bool IsJsonCompanionMod(ModEntry mod)
         => mod.Kind is ModKind.LooseData or ModKind.LooseGame ||
            mod.EffectiveOverrideKind == OverrideKind.StandaloneOverride ||
            !mod.HasMetaLsx ||
-           string.IsNullOrWhiteSpace(mod.Uuid);
+           string.IsNullOrWhiteSpace(mod.Uuid) ||
+           !Guid.TryParse(mod.Uuid.Trim(), out _) ||
+           Bg3LoadOrderService.IsBaseGameModule(mod.Uuid, mod.FolderName);
 
     public static bool HasExplicitCompanionLinkForJson(LibraryDatabase db, string? jsonPath)
     {
@@ -1769,14 +1808,12 @@ public static class ModLibraryService
                 continue;
             }
 
-            if (string.IsNullOrWhiteSpace(mod.Uuid) ||
-                !mod.HasMetaLsx ||
-                mod.EffectiveOverrideKind == OverrideKind.StandaloneOverride)
+            if (IsJsonCompanionMod(mod))
             {
                 continue;
             }
 
-            if (seenUuids.Add(mod.Uuid))
+            if (seenUuids.Add(mod.Uuid!.Trim()))
             {
                 orderableMods.Add(mod);
             }

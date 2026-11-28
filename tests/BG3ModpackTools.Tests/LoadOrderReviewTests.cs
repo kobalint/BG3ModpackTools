@@ -1,4 +1,5 @@
 using System.Text;
+using System.Xml.Linq;
 using BG3ModpackTools.Core.Models;
 using BG3ModpackTools.Core.Services;
 
@@ -245,5 +246,238 @@ internal static class LoadOrderReviewTests
 
         TestAssert.True(capturedWithLoose.ModIds.Contains(looseDataMod.Id), "Remaining linked loose Data mod is kept after sync");
         TestAssert.False(capturedWithLoose.ModIds.Contains(looseGameMod.Id), "Intentionally removed loose Game mod is not re-added after sync");
+
+        await TestBg3MmModSettingsAndOrderJsonParityAsync();
     }
+
+    private static async Task TestBg3MmModSettingsAndOrderJsonParityAsync()
+    {
+        using var sandbox = new TempSandbox();
+        var cache = new PakMetadataCache();
+
+        string normalUuid = "07fbc2f1-f359-4b9d-b243-fe28bd783e4c";
+        string mcmUuid = "755a8a72-407f-4f0d-9a33-274ac0f0b53d";
+        string noIntroUuid = "7fa55404-7280-11ed-4c26-63116a161862";
+
+        // Seed existing modsettings.lsx with GustavX, a stray non-campaign base module (Shared), and polluted NoIntro
+        string existingPollutedLsx = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <save>
+              <version major="4" minor="8" revision="0" build="100" />
+              <region id="ModuleSettings">
+                <node id="root">
+                  <children>
+                    <node id="Mods">
+                      <children>
+                        <node id="ModuleShortDesc">
+                          <attribute id="Folder" type="LSString" value="GustavX" />
+                          <attribute id="MD5" type="LSString" value="7bda6398eec6be9d83fdc1e9d7f49ca1" />
+                          <attribute id="Name" type="LSString" value="GustavX" />
+                          <attribute id="PublishHandle" type="uint64" value="0" />
+                          <attribute id="UUID" type="guid" value="cb555efe-2d9e-131f-8195-a89329d218ea" />
+                          <attribute id="Version64" type="int64" value="145241946983020728" />
+                        </node>
+                        <node id="ModuleShortDesc">
+                          <attribute id="Folder" type="LSString" value="Shared" />
+                          <attribute id="MD5" type="LSString" value="" />
+                          <attribute id="Name" type="LSString" value="Shared" />
+                          <attribute id="PublishHandle" type="uint64" value="0" />
+                          <attribute id="UUID" type="guid" value="ed539163-bb70-431b-96a7-f5b2eda5376b" />
+                          <attribute id="Version64" type="int64" value="36029297386049870" />
+                        </node>
+                      </children>
+                    </node>
+                  </children>
+                </node>
+              </region>
+            </save>
+            """;
+        Directory.CreateDirectory(Path.GetDirectoryName(sandbox.Settings.ModSettingsLsxPath)!);
+        await File.WriteAllTextAsync(sandbox.Settings.ModSettingsLsxPath, existingPollutedLsx);
+
+        var goonMod = new ModEntry
+        {
+            Id = "goon01",
+            Kind = ModKind.Pak,
+            DisplayName = "Goon's Library",
+            FolderName = "Goon's Library",
+            Uuid = normalUuid,
+            HasMetaLsx = true,
+            Version64 = "148478050214871040"
+        };
+        var colorizerMod = new ModEntry
+        {
+            Id = "astrl01",
+            Kind = ModKind.Pak,
+            DisplayName = "ASTRL Colorizer - Tattoo & Makeup Color Edits",
+            FolderName = "ASTRL_Colorizer",
+            Uuid = mcmUuid,
+            HasMetaLsx = true,
+            DetectedOverrideKind = OverrideKind.MergedOverride,
+            PublishHandle = "4118890",
+            Md5 = "fc9e238b2e0834f07bf428e304ff91f6",
+            Version64 = "36028797018963968"
+        };
+        var noIntroMod = new ModEntry
+        {
+            Id = "nointro01",
+            Kind = ModKind.Pak,
+            DisplayName = "NoIntro",
+            FolderName = "NoIntro_7fa55404-7280-11ed-4c26-63116a161862",
+            Uuid = noIntroUuid,
+            HasMetaLsx = true,
+            DetectedOverrideKind = OverrideKind.StandaloneOverride,
+            PublishHandle = "4118890",
+            Md5 = "fc9e238b2e0834f07bf428e304ff91f6",
+            Version64 = "36028801313931264"
+        };
+        var gustavXAccident = new ModEntry
+        {
+            Id = "gustavx01",
+            Kind = ModKind.Pak,
+            DisplayName = "GustavX",
+            FolderName = "GustavX",
+            Uuid = "cb555efe-2d9e-131f-8195-a89329d218ea",
+            HasMetaLsx = true
+        };
+
+        Bg3LoadOrderService.WriteModSettingsLsx(
+            sandbox.Settings.ModSettingsLsxPath,
+            new[] { gustavXAccident, goonMod, colorizerMod, noIntroMod });
+
+        byte[] lsxBytes = await File.ReadAllBytesAsync(sandbox.Settings.ModSettingsLsxPath);
+        bool hasLsxBom = lsxBytes.Length >= 3 && lsxBytes[0] == 0xEF && lsxBytes[1] == 0xBB && lsxBytes[2] == 0xBF;
+        TestAssert.False(hasLsxBom, "modsettings.lsx must be written as UTF-8 without BOM (matching BG3MM)");
+
+        string lsxText = Encoding.UTF8.GetString(lsxBytes);
+        TestAssert.True(
+            lsxText.StartsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<save>\r\n  <version major=\"4\" minor=\"8\" revision=\"0\" build=\"100\" />", StringComparison.Ordinal),
+            "modsettings.lsx header and 2-space CRLF indentation must match BG3MM");
+
+        XDocument parsedLsx = XDocument.Parse(lsxText);
+        List<XElement> nodes = parsedLsx.Descendants("node")
+            .Where(n => string.Equals((string?)n.Attribute("id"), "ModuleShortDesc", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        TestAssert.Equal(3, nodes.Count, "modsettings.lsx must contain single GustavX + 2 orderable mods (no Shared, no NoIntro, no duplicate GustavX)");
+        TestAssert.EqualIgnoreCase("cb555efe-2d9e-131f-8195-a89329d218ea", GetLsxAttr(nodes[0], "UUID"), "GustavX first");
+        TestAssert.EqualIgnoreCase(normalUuid, GetLsxAttr(nodes[1], "UUID"), "Goon's Library second");
+        TestAssert.EqualIgnoreCase(mcmUuid, GetLsxAttr(nodes[2], "UUID"), "Colorizer third");
+
+        List<string> attrIds = nodes[2].Elements("attribute").Select(a => (string)a.Attribute("id")!).ToList();
+        TestAssert.Equal(
+            "Folder,MD5,Name,PublishHandle,UUID,Version64",
+            string.Join(",", attrIds),
+            "ModuleShortDesc attribute order must match BG3MM");
+
+        // SaveOrderJson UTF-8 no BOM & unescaped apostrophe / ampersand
+        string jsonPath = Path.Combine(sandbox.Settings.OrdersFolder, "ParityOrder.json");
+        Bg3LoadOrderService.SaveOrderJson(jsonPath, new[]
+        {
+            new Bg3OrderEntry { Uuid = normalUuid, Name = goonMod.DisplayName },
+            new Bg3OrderEntry { Uuid = mcmUuid, Name = colorizerMod.DisplayName }
+        });
+
+        byte[] jsonBytes = await File.ReadAllBytesAsync(jsonPath);
+        bool hasJsonBom = jsonBytes.Length >= 3 && jsonBytes[0] == 0xEF && jsonBytes[1] == 0xBB && jsonBytes[2] == 0xBF;
+        TestAssert.False(hasJsonBom, "Load order JSON must be written without UTF-8 BOM");
+        string jsonText = Encoding.UTF8.GetString(jsonBytes);
+        TestAssert.Contains("Goon's Library", jsonText, "Apostrophe must not be unicode-escaped");
+        TestAssert.Contains("Tattoo & Makeup", jsonText, "Ampersand must not be unicode-escaped");
+        TestAssert.False(jsonText.Contains("\\u0027", StringComparison.OrdinalIgnoreCase), "No \\u0027 escaping");
+        TestAssert.False(jsonText.Contains("\\u0026", StringComparison.OrdinalIgnoreCase), "No \\u0026 escaping");
+
+        // Polluted modsettings.lsx & JSON with NoIntro UUID must never keep NoIntro as an orderable mod
+        TestPakBuilder.CreatePakV18(Path.Combine(sandbox.Settings.ModsFolder, "Goon.pak"), new[]
+        {
+            ("Mods/Goon/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Goon's Library", normalUuid, "Goon")), TestPakBuilder.PayloadCompression.None)
+        });
+        TestPakBuilder.CreatePakV18(Path.Combine(sandbox.Settings.ModsFolder, "NoIntro.pak"), new[]
+        {
+            ("Mods/NoIntro_7fa55404/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("NoIntro", noIntroUuid, "NoIntro_7fa55404")), TestPakBuilder.PayloadCompression.None),
+            ("Video/Splash.bk2", "bk2"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+
+        string pollutedLsx = existingPollutedLsx.Replace(
+            "</children>\r\n        </node>",
+            $"""
+                        <node id="ModuleShortDesc">
+                          <attribute id="Folder" type="LSString" value="Goon's Library" />
+                          <attribute id="MD5" type="LSString" value="" />
+                          <attribute id="Name" type="LSString" value="Goon's Library" />
+                          <attribute id="PublishHandle" type="uint64" value="0" />
+                          <attribute id="UUID" type="guid" value="{normalUuid}" />
+                          <attribute id="Version64" type="int64" value="36028797018963968" />
+                        </node>
+                        <node id="ModuleShortDesc">
+                          <attribute id="Folder" type="LSString" value="NoIntro_7fa55404" />
+                          <attribute id="MD5" type="LSString" value="" />
+                          <attribute id="Name" type="LSString" value="NoIntro" />
+                          <attribute id="PublishHandle" type="uint64" value="0" />
+                          <attribute id="UUID" type="guid" value="{noIntroUuid}" />
+                          <attribute id="Version64" type="int64" value="36028797018963968" />
+                        </node>
+                      </children>
+                    </node>
+            """);
+        await File.WriteAllTextAsync(sandbox.Settings.ModSettingsLsxPath, pollutedLsx);
+
+        ModProfile capturedWithoutOverrides = await ModLibraryService.CaptureActiveProfileFromModSettingsAsync(
+            "NoOvr",
+            useModSettingsLsx: true,
+            includeStandaloneOverrides: false,
+            includeActiveLooseMods: false,
+            sandbox.Settings,
+            sandbox.Db,
+            cache);
+        ModEntry capturedNoIntro = sandbox.Db.Mods.Single(m => string.Equals(m.Uuid, noIntroUuid, StringComparison.OrdinalIgnoreCase));
+        TestAssert.False(capturedWithoutOverrides.ModIds.Contains(capturedNoIntro.Id), "Capture with includeStandaloneOverrides=false must strip polluted NoIntro from LSX");
+
+        string pollutedJsonPath = Path.Combine(sandbox.Settings.OrdersFolder, "PollutedOrder.json");
+        await File.WriteAllTextAsync(pollutedJsonPath, $$"""
+            {
+              "Order": [
+                { "UUID": "{{normalUuid}}", "Name": "Goon's Library" },
+                { "UUID": "{{noIntroUuid}}", "Name": "NoIntro" }
+              ]
+            }
+            """);
+
+        var (importedNoOvr, _) = await ModLibraryService.CreateOrUpdateProfileFromJsonAsync(
+            pollutedJsonPath,
+            "ImportedNoOvr",
+            includeActiveStandaloneOverrides: false,
+            includeActiveLooseMods: false,
+            sandbox.Settings,
+            sandbox.Db,
+            cache);
+        TestAssert.False(importedNoOvr.ModIds.Contains(capturedNoIntro.Id), "Polluted JSON import with includeStandaloneOverrides=false excludes NoIntro");
+
+        var (importedWithOvr, _) = await ModLibraryService.CreateOrUpdateProfileFromJsonAsync(
+            pollutedJsonPath,
+            "ImportedWithOvr",
+            includeActiveStandaloneOverrides: true,
+            includeActiveLooseMods: false,
+            sandbox.Settings,
+            sandbox.Db,
+            cache);
+        TestAssert.True(importedWithOvr.ModIds.Contains(capturedNoIntro.Id), "Imported profile retains NoIntro as companion when requested");
+
+        ModLibraryService.WriteProfileLoadOrderFiles(
+            importedWithOvr,
+            sandbox.Settings,
+            sandbox.Db,
+            writeLinkedJson: true,
+            writeModSettingsLsxIfActive: true,
+            forceWriteModSettingsLsx: true);
+
+        string cleanedJson = await File.ReadAllTextAsync(pollutedJsonPath);
+        string cleanedLsx = await File.ReadAllTextAsync(sandbox.Settings.ModSettingsLsxPath);
+        TestAssert.False(cleanedJson.Contains(noIntroUuid, StringComparison.OrdinalIgnoreCase), "WriteProfileLoadOrderFiles must never write NoIntro into JSON");
+        TestAssert.False(cleanedLsx.Contains(noIntroUuid, StringComparison.OrdinalIgnoreCase), "WriteProfileLoadOrderFiles must never write NoIntro into modsettings.lsx");
+    }
+
+    private static string? GetLsxAttr(XElement moduleNode, string id)
+        => moduleNode.Elements("attribute")
+            .FirstOrDefault(a => string.Equals((string?)a.Attribute("id"), id, StringComparison.OrdinalIgnoreCase))
+            ?.Attribute("value")?.Value;
 }

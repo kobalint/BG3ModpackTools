@@ -7,6 +7,18 @@ using BG3ModpackTools.Core.Models;
 namespace BG3ModpackTools.Core.Lspk;
 
 /// <summary>
+/// Compact metadata summary read from a specific module folder inside a .pak archive.
+/// </summary>
+public sealed record ModuleMetaSummary(
+    string? Name,
+    string? Uuid,
+    string? Folder,
+    string? Version64,
+    string? VersionString,
+    string? Md5,
+    string? PublishHandle);
+
+/// <summary>
 /// Reads Baldur's Gate 3 LSPK (.pak) headers, file manifests, ModuleInfo metadata (meta.lsx),
 /// and determines whether a package overrides base game files.
 /// </summary>
@@ -27,13 +39,18 @@ public static class LspkPakReader
         "Game",
         "MainUI",
         "Honour",
+        "HonourX",
         "ModBrowser",
         "PhotoMode",
         "Crossplay",
+        "CrossplayUI",
         "DiceSet_01",
         "DiceSet_02",
         "DiceSet_03",
-        "DiceSet_06"
+        "DiceSet_04",
+        "DiceSet_05",
+        "DiceSet_06",
+        "DiceSet_07"
     };
 
     private sealed record RawPakEntry(
@@ -63,34 +80,13 @@ public static class LspkPakReader
             using var fs = new FileStream(pakPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
 
-            if (fs.Length < 8)
-            {
-                info.ParseError = "File is too small to be a valid LSPK archive.";
-                return info;
-            }
-
-            uint sig = br.ReadUInt32();
-            if (sig != LspkSignature)
-            {
-                info.ParseError = $"Invalid LSPK signature (0x{sig:X8}).";
-                return info;
-            }
-
-            uint version = br.ReadUInt32();
+            (uint version, List<RawPakEntry> entries) = ReadHeaderAndEntries(fs, br);
             info.LspkVersion = version;
-
-            List<RawPakEntry> entries = version switch
-            {
-                18 => ReadEntriesV18(fs, br),
-                16 => ReadEntriesV16(fs, br),
-                15 => ReadEntriesV15(fs, br),
-                _ => throw new NotSupportedException($"Unsupported LSPK version {version}.")
-            };
 
             info.FileCount = entries.Count;
             info.InternalFilePaths = entries.Select(e => e.Path).ToList();
 
-            RawPakEntry? metaLsxEntry = FindPreferredMetaLsx(entries);
+            RawPakEntry? metaLsxEntry = FindPreferredMetaLsx(entries, info.FileName);
             info.HasMetaLsx = metaLsxEntry is not null;
             info.HasMetaLsf = entries.Any(e => IsMetaFile(e.Path, "meta.lsf"));
 
@@ -108,6 +104,74 @@ public static class LspkPakReader
         }
 
         return info;
+    }
+
+    /// <summary>
+    /// Reads metadata specifically from Mods/&lt;moduleFolder&gt;/meta.lsx inside an LSPK archive
+    /// (for inspecting multi-module base game archives such as GustavX.pak or Patch*.pak).
+    /// </summary>
+    public static ModuleMetaSummary? ReadModuleMetaLsx(string pakPath, string moduleFolder)
+    {
+        if (string.IsNullOrWhiteSpace(pakPath) || string.IsNullOrWhiteSpace(moduleFolder) || !File.Exists(pakPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var fs = new FileStream(pakPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
+
+            (_, List<RawPakEntry> entries) = ReadHeaderAndEntries(fs, br);
+            string expectedPath = $"Mods/{moduleFolder.Trim().Trim('/')}/meta.lsx";
+            RawPakEntry? metaEntry = entries.FirstOrDefault(e =>
+                e.Path.Replace('\\', '/').TrimStart('/').Equals(expectedPath, StringComparison.OrdinalIgnoreCase));
+            if (metaEntry is null)
+            {
+                return null;
+            }
+
+            byte[] metaBytes = ReadEntryPayload(pakPath, fs, metaEntry);
+            var tempInfo = new PakInfo();
+            ParseMetaLsx(metaBytes, tempInfo);
+            return new ModuleMetaSummary(
+                tempInfo.Name,
+                tempInfo.Uuid,
+                tempInfo.Folder,
+                tempInfo.Version64,
+                tempInfo.VersionString,
+                tempInfo.Md5,
+                tempInfo.PublishHandle);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static (uint Version, List<RawPakEntry> Entries) ReadHeaderAndEntries(FileStream fs, BinaryReader br)
+    {
+        if (fs.Length < 8)
+        {
+            throw new InvalidDataException("File is too small to be a valid LSPK archive.");
+        }
+
+        uint sig = br.ReadUInt32();
+        if (sig != LspkSignature)
+        {
+            throw new InvalidDataException($"Invalid LSPK signature (0x{sig:X8}).");
+        }
+
+        uint version = br.ReadUInt32();
+        List<RawPakEntry> entries = version switch
+        {
+            18 => ReadEntriesV18(fs, br),
+            16 => ReadEntriesV16(fs, br),
+            15 => ReadEntriesV15(fs, br),
+            _ => throw new NotSupportedException($"Unsupported LSPK version {version}.")
+        };
+
+        return (version, entries);
     }
 
     /// <summary>
@@ -279,15 +343,37 @@ public static class LspkPakReader
         return Encoding.UTF8.GetString(span).Replace('\\', '/');
     }
 
-    private static RawPakEntry? FindPreferredMetaLsx(List<RawPakEntry> entries)
+    private static RawPakEntry? FindPreferredMetaLsx(List<RawPakEntry> entries, string pakFileName)
     {
-        RawPakEntry? modsScoped = entries.FirstOrDefault(e =>
-        {
-            string norm = e.Path.Replace('\\', '/');
-            return norm.StartsWith("Mods/", StringComparison.OrdinalIgnoreCase) && IsMetaFile(norm, "meta.lsx");
-        });
+        string pakStem = Path.GetFileNameWithoutExtension(pakFileName);
+        var modsScopedEntries = entries
+            .Select(e => (Entry: e, Segments: e.Path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)))
+            .Where(x => x.Segments.Length == 3 &&
+                        x.Segments[0].Equals("Mods", StringComparison.OrdinalIgnoreCase) &&
+                        x.Segments[2].Equals("meta.lsx", StringComparison.OrdinalIgnoreCase) &&
+                        !BaseGameModules.Contains(x.Segments[1]))
+            .ToList();
 
-        return modsScoped ?? entries.FirstOrDefault(e => IsMetaFile(e.Path, "meta.lsx"));
+        if (modsScopedEntries.Count > 0)
+        {
+            var matched = modsScopedEntries.FirstOrDefault(x =>
+                !string.IsNullOrEmpty(pakStem) &&
+                pakStem.Contains(x.Segments[1], StringComparison.OrdinalIgnoreCase));
+            return matched.Entry ?? modsScopedEntries[0].Entry;
+        }
+
+        return entries.FirstOrDefault(e =>
+        {
+            if (!IsMetaFile(e.Path, "meta.lsx"))
+            {
+                return false;
+            }
+
+            string[] segs = e.Path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            return segs.Length < 2 ||
+                   !segs[0].Equals("Mods", StringComparison.OrdinalIgnoreCase) ||
+                   !BaseGameModules.Contains(segs[1]);
+        });
     }
 
     private static bool IsMetaFile(string path, string fileName)
@@ -353,6 +439,7 @@ public static class LspkPakReader
             return;
         }
 
+        string? legacyVersion = null;
         foreach (XElement attr in moduleInfo.Elements("attribute"))
         {
             string? id = (string?)attr.Attribute("id");
@@ -383,12 +470,40 @@ public static class LspkPakReader
                     info.Version64 = value;
                     info.VersionString = FormatVersion64(value);
                     break;
+                case "Version":
+                    legacyVersion = value;
+                    break;
                 case "MD5":
                     info.Md5 = value;
                     break;
                 case "PublishHandle":
                     info.PublishHandle = value;
                     break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(info.Version64) && !string.IsNullOrWhiteSpace(legacyVersion))
+        {
+            info.Version64 = legacyVersion;
+            info.VersionString = FormatVersion64(legacyVersion);
+        }
+
+        if (string.IsNullOrWhiteSpace(info.Version64))
+        {
+            XElement? publishVersion = moduleInfo.Descendants("node")
+                .FirstOrDefault(n => string.Equals((string?)n.Attribute("id"), "PublishVersion", StringComparison.OrdinalIgnoreCase));
+            if (publishVersion is not null)
+            {
+                string? pv = publishVersion.Elements("attribute")
+                    .Where(a => string.Equals((string?)a.Attribute("id"), "Version64", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals((string?)a.Attribute("id"), "Version", StringComparison.OrdinalIgnoreCase))
+                    .Select(a => (string?)a.Attribute("value"))
+                    .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+                if (!string.IsNullOrWhiteSpace(pv))
+                {
+                    info.Version64 = pv;
+                    info.VersionString = FormatVersion64(pv);
+                }
             }
         }
     }
@@ -461,10 +576,10 @@ public static class LspkPakReader
                 info.HasGeneratedSharedAssets = true;
             }
 
-            if (!entryIsOverride && !isMetaFile &&
-                (seg0.Equals("Public", StringComparison.OrdinalIgnoreCase) ||
-                 seg0.Equals("Mods", StringComparison.OrdinalIgnoreCase) ||
-                 seg0.Equals("Localization", StringComparison.OrdinalIgnoreCase)))
+            if (!entryIsOverride && !isMetaFile && segments.Length >= 3 &&
+                (seg0.Equals("Mods", StringComparison.OrdinalIgnoreCase) ||
+                 seg0.Equals("Public", StringComparison.OrdinalIgnoreCase)) &&
+                !BaseGameModules.Contains(segments[1]))
             {
                 hasModOwnFiles = true;
             }

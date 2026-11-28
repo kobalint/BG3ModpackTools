@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly AppState _state;
     private readonly ProfilesView _profilesView;
     private readonly LoadOrderReviewView _reviewView;
+    private readonly MultiplayerVerifyView _verifyView;
     private readonly LibraryView _libraryView;
     private readonly SettingsView _settingsView;
     private readonly DispatcherTimer _gameProcessTimer;
@@ -43,6 +44,7 @@ public partial class MainWindow : Window
 
         _profilesView = new ProfilesView(state);
         _reviewView = new LoadOrderReviewView(state);
+        _verifyView = new MultiplayerVerifyView(state);
         _libraryView = new LibraryView(state);
         _settingsView = new SettingsView(state);
 
@@ -295,6 +297,7 @@ public partial class MainWindow : Window
         {
             NavProfiles.Style = navStyle;
             NavReview.Style = navStyle;
+            NavVerify.Style = navStyle;
             NavLibrary.Style = navStyle;
             NavSettings.Style = navStyle;
         }
@@ -397,6 +400,10 @@ public partial class MainWindow : Window
         int unlistedOverrides = _state.LatestAudit?.UnlistedOverrideCount ?? 0;
         NavReviewAlertBadge.Visibility = unlistedOverrides > 0 ? Visibility.Visible : Visibility.Collapsed;
         NavReviewAlertCount.Text = unlistedOverrides.ToString();
+
+        int verifyAlerts = _state.LatestVerifyCriticalCount;
+        NavVerifyAlertBadge.Visibility = verifyAlerts > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NavVerifyAlertCount.Text = verifyAlerts.ToString();
         UpdateQuickActionButtons();
     }
 
@@ -506,6 +513,11 @@ public partial class MainWindow : Window
         else if (NavReview.IsChecked == true)
         {
             ViewHost.Content = _reviewView;
+        }
+        else if (NavVerify.IsChecked == true)
+        {
+            ViewHost.Content = _verifyView;
+            _verifyView.RefreshPresentation();
         }
         else if (NavLibrary.IsChecked == true)
         {
@@ -665,9 +677,19 @@ public partial class MainWindow : Window
         {
             if (File.Exists(path) && string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
             {
-                NavReview.IsChecked = true;
-                ViewHost.Content = _reviewView;
-                await _reviewView.AuditFileAsync(path);
+                if (MultiplayerVerifyService.IsVerificationSnapshotJson(path))
+                {
+                    NavVerify.IsChecked = true;
+                    ViewHost.Content = _verifyView;
+                    await _verifyView.CompareExternalSnapshotFileAsync(path);
+                }
+                else
+                {
+                    NavReview.IsChecked = true;
+                    ViewHost.Content = _reviewView;
+                    await _reviewView.AuditFileAsync(path);
+                }
+
                 continue;
             }
 

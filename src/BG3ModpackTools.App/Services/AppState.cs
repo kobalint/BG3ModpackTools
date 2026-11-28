@@ -16,6 +16,8 @@ public sealed class AppState
     public LibraryDatabase Db { get; set; }
     public PakMetadataCache Cache { get; set; }
     public LoadOrderAuditReport? LatestAudit { get; set; }
+    public VerificationSnapshot? LatestVerification { get; set; }
+    public int LatestVerifyCriticalCount { get; set; }
     public ObservableCollection<string> ActivityLog { get; } = new();
 
     public event Action? StateChanged;

@@ -68,7 +68,12 @@ public sealed class JsonStore
         PakMetadataCache cache = LoadOrDefault(CachePath, static () => new PakMetadataCache());
         if (cache.SchemaVersion < 2)
         {
-            return new PakMetadataCache { SchemaVersion = 2 };
+            return new PakMetadataCache { SchemaVersion = PakMetadataCache.CurrentSchemaVersion };
+        }
+
+        if (cache.SchemaVersion < PakMetadataCache.CurrentSchemaVersion)
+        {
+            cache.SchemaVersion = PakMetadataCache.CurrentSchemaVersion;
         }
 
         return cache;

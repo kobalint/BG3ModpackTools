@@ -10,6 +10,7 @@ namespace BG3ModpackTools.Core.Services;
 /// </summary>
 public sealed class CachedPakRecord
 {
+    public int MetadataSchemaVersion { get; set; }
     public long FileSizeBytes { get; set; }
     public long LastWriteTimeUtcTicks { get; set; }
     public string Sha256 { get; set; } = string.Empty;
@@ -38,7 +39,9 @@ public sealed class CachedPakRecord
 /// </summary>
 public sealed class PakMetadataCache
 {
-    public int SchemaVersion { get; set; } = 2;
+    public const int CurrentSchemaVersion = 3;
+
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public Dictionary<string, CachedPakRecord> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -130,7 +133,8 @@ public static class HashService
         string pakPath,
         PakMetadataCache cache,
         bool computeHash = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool forceRefresh = false)
     {
         string fullPath = Path.GetFullPath(pakPath);
         var fi = new FileInfo(fullPath);
@@ -142,7 +146,9 @@ public static class HashService
         long size = fi.Length;
         long ticks = fi.LastWriteTimeUtc.Ticks;
 
-        if (cache.Entries.TryGetValue(fullPath, out CachedPakRecord? cached) &&
+        if (!forceRefresh &&
+            cache.Entries.TryGetValue(fullPath, out CachedPakRecord? cached) &&
+            cached.MetadataSchemaVersion >= PakMetadataCache.CurrentSchemaVersion &&
             cached.FileSizeBytes == size &&
             cached.LastWriteTimeUtcTicks == ticks &&
             (!computeHash || !string.IsNullOrEmpty(cached.Sha256)))
@@ -176,13 +182,20 @@ public static class HashService
             return (infoFromCache, cached.Sha256, false);
         }
 
+        cache.Entries.TryGetValue(fullPath, out CachedPakRecord? prior);
         PakInfo parsed = LspkPakReader.ReadPakInfo(fullPath);
-        string sha256 = computeHash
-            ? await ComputeFileSha256Async(fullPath, cancellationToken)
-            : (cached is not null && cached.FileSizeBytes == size && cached.LastWriteTimeUtcTicks == ticks ? cached.Sha256 : string.Empty);
+        bool hashReusable = !forceRefresh &&
+                            prior is not null &&
+                            prior.FileSizeBytes == size &&
+                            prior.LastWriteTimeUtcTicks == ticks &&
+                            !string.IsNullOrEmpty(prior.Sha256);
+        string sha256 = hashReusable
+            ? prior!.Sha256
+            : (computeHash ? await ComputeFileSha256Async(fullPath, cancellationToken) : string.Empty);
 
         cache.Entries[fullPath] = new CachedPakRecord
         {
+            MetadataSchemaVersion = PakMetadataCache.CurrentSchemaVersion,
             FileSizeBytes = size,
             LastWriteTimeUtcTicks = ticks,
             Sha256 = sha256,

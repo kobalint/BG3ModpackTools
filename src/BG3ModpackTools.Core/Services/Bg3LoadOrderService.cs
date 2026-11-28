@@ -1,5 +1,10 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Xml;
 using System.Xml.Linq;
+using BG3ModpackTools.Core.Lspk;
 using BG3ModpackTools.Core.Models;
 
 namespace BG3ModpackTools.Core.Services;
@@ -10,14 +15,45 @@ namespace BG3ModpackTools.Core.Services;
 public sealed record ModSettingsEntry(string Uuid, string Name, string Folder, string? Version64);
 
 /// <summary>
+/// Primary campaign module metadata read from modsettings.lsx (GustavX, GustavDev, or Gustav).
+/// </summary>
+public sealed record CampaignModuleInfo(
+    string Uuid,
+    string Name,
+    string Folder,
+    string? Version64,
+    string? VersionString,
+    string? Md5,
+    string? PublishHandle);
+
+/// <summary>
 /// Reads and writes BG3ModManager load order JSON files and Baldur's Gate 3 modsettings.lsx files.
 /// </summary>
 public static class Bg3LoadOrderService
 {
+    private const string DefaultModVersion64 = "36028797018963968"; // 1.0.0.0
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly string[] CampaignPriorityUuids =
+    {
+        "cb555efe-2d9e-131f-8195-a89329d218ea", // GustavX
+        "28ac9ce2-2aba-8cda-b3b5-6e922f71b6b8", // GustavDev
+        "991c9c7a-fb80-40cb-8f0d-b92d4e80e9b1"  // Gustav
+    };
+
+    private static readonly string[] CampaignPriorityFolders =
+    {
+        "GustavX",
+        "GustavDev",
+        "Gustav"
     };
 
     private static readonly HashSet<string> BaseModuleUuids = new(StringComparer.OrdinalIgnoreCase)
@@ -25,9 +61,24 @@ public static class Bg3LoadOrderService
         "cb555efe-2d9e-131f-8195-a89329d218ea", // GustavX
         "28ac9ce2-2aba-8cda-b3b5-6e922f71b6b8", // GustavDev
         "991c9c7a-fb80-40cb-8f0d-b92d4e80e9b1", // Gustav
-        "b77b6210-ac50-4cb1-a3d5-5705fb9c3d4c", // Honour
+        "b77b6210-ac50-4cb1-a3d5-5702fb9c744c", // Honour (IgnoredMods.json)
+        "b77b6210-ac50-4cb1-a3d5-5705fb9c3d4c", // Honour (variant)
+        "767d0062-d82c-279c-e16b-dfee7fe94cdd", // HonourX
         "ed539163-bb70-431b-96a7-f5b2eda5376b", // Shared
-        "3d0c5ff8-c95d-c907-ff3e-34b204f1c630"  // SharedDev
+        "3d0c5ff8-c95d-c907-ff3e-34b204f1c630", // SharedDev
+        "9dff4c3b-fda7-43de-a763-ce1383039999", // Engine
+        "Game",                                 // Public/Game placeholder in IgnoredMods.json
+        "e842840a-2449-588c-b0c4-22122cfce31b", // DiceSet_01
+        "b176a0ac-d79f-ed9d-5a87-5c2c80874e10", // DiceSet_02
+        "e0a4d990-7b9b-8fa9-d7c6-04017c6cf5b1", // DiceSet_03
+        "77a2155f-4b35-4f0c-e7ff-4338f91426a4", // DiceSet_04
+        "6efc8f44-cc2a-0273-d4b1-681d3faa411b", // DiceSet_05
+        "ee4989eb-aab8-968f-8674-812ea2f4bfd7", // DiceSet_06
+        "bf19bab4-4908-ef39-9065-ced469c0f877", // DiceSet_07
+        "ee5a55ff-eb38-0b27-c5b0-f358dc306d34", // ModBrowser
+        "630daa32-70f8-3da5-41b9-154fe8410236", // MainUI
+        "e1ce736b-52e6-e713-e9e7-e6abbb15a198", // CrossplayUI
+        "55ef175c-59e3-b44b-3fb2-8f86acc5d550"  // PhotoMode
     };
 
     private static readonly HashSet<string> BaseModuleFolders = new(StringComparer.OrdinalIgnoreCase)
@@ -36,8 +87,23 @@ public static class Bg3LoadOrderService
         "GustavDev",
         "GustavX",
         "Honour",
+        "HonourX",
         "Shared",
-        "SharedDev"
+        "SharedDev",
+        "Engine",
+        "Game",
+        "MainUI",
+        "ModBrowser",
+        "Crossplay",
+        "CrossplayUI",
+        "PhotoMode",
+        "DiceSet_01",
+        "DiceSet_02",
+        "DiceSet_03",
+        "DiceSet_04",
+        "DiceSet_05",
+        "DiceSet_06",
+        "DiceSet_07"
     };
 
     public static Bg3LoadOrderFile LoadOrderJson(string jsonPath)
@@ -55,15 +121,127 @@ public static class Bg3LoadOrderService
             Directory.CreateDirectory(dir);
         }
 
-        var file = new Bg3LoadOrderFile { Order = entries.ToList() };
+        List<Bg3OrderEntry> filtered = entries
+            .Where(e => e is not null &&
+                        !string.IsNullOrWhiteSpace(e.Uuid) &&
+                        Guid.TryParse(e.Uuid.Trim(), out _) &&
+                        !IsBaseGameModule(e.Uuid, null))
+            .Select(e => new Bg3OrderEntry { Uuid = e.Uuid.Trim(), Name = e.Name ?? string.Empty })
+            .ToList();
+
+        var file = new Bg3LoadOrderFile { Order = filtered };
+        string json = JsonSerializer.Serialize(file, JsonOptions)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("\n", "\r\n", StringComparison.Ordinal);
+
         string tmp = jsonPath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(file, JsonOptions));
+        File.WriteAllBytes(tmp, Utf8NoBom.GetBytes(json));
         File.Move(tmp, jsonPath, overwrite: true);
     }
 
     public static List<ModSettingsEntry> ReadModSettingsLsx(string lsxPath)
+        => ReadModSettingsEntriesInternal(lsxPath, includeBaseGameModules: false)
+            .Select(x => x.Entry)
+            .ToList();
+
+    /// <summary>
+    /// Reads every ModuleShortDesc node from modsettings.lsx including campaign and base-game modules.
+    /// </summary>
+    public static List<ModSettingsEntry> ReadAllModSettingsEntriesRaw(string lsxPath)
+        => ReadModSettingsEntriesInternal(lsxPath, includeBaseGameModules: true)
+            .Select(x => x.Entry)
+            .ToList();
+
+    /// <summary>
+    /// Reads full ModuleShortDesc attributes for active user mods (excluding base-game modules).
+    /// </summary>
+    public static List<ModSettingsOrderRecord> ReadModSettingsOrderRecords(string lsxPath)
     {
-        var result = new List<ModSettingsEntry>();
+        var items = ReadModSettingsEntriesInternal(lsxPath, includeBaseGameModules: false);
+        var records = new List<ModSettingsOrderRecord>(items.Count);
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            records.Add(new ModSettingsOrderRecord
+            {
+                OrderIndex = i + 1,
+                Uuid = item.Entry.Uuid,
+                Name = item.Entry.Name,
+                Folder = item.Entry.Folder,
+                Version64 = item.Entry.Version64,
+                Md5 = item.Md5,
+                PublishHandle = item.PublishHandle
+            });
+        }
+
+        return records;
+    }
+
+    /// <summary>
+    /// Reads the campaign module (GustavX / GustavDev / Gustav) currently declared in modsettings.lsx.
+    /// </summary>
+    public static CampaignModuleInfo? ReadCampaignModule(string lsxPath)
+    {
+        if (string.IsNullOrWhiteSpace(lsxPath) || !File.Exists(lsxPath))
+        {
+            return null;
+        }
+
+        XDocument doc = XDocument.Load(lsxPath);
+        XElement? modsNode = doc.Descendants("node")
+            .FirstOrDefault(n => string.Equals((string?)n.Attribute("id"), "Mods", StringComparison.OrdinalIgnoreCase));
+
+        XElement? children = modsNode?.Element("children");
+        if (children is null)
+        {
+            return null;
+        }
+
+        List<XElement> moduleNodes = children.Elements("node")
+            .Where(n => string.Equals((string?)n.Attribute("id"), "ModuleShortDesc", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        XElement? matched = null;
+        for (int i = 0; i < CampaignPriorityUuids.Length; i++)
+        {
+            string targetUuid = CampaignPriorityUuids[i];
+            string targetFolder = CampaignPriorityFolders[i];
+            matched = moduleNodes.FirstOrDefault(n =>
+                string.Equals(GetAttrValue(n, "UUID"), targetUuid, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(GetAttrValue(n, "Folder"), targetFolder, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+            {
+                break;
+            }
+        }
+
+        if (matched is null)
+        {
+            return null;
+        }
+
+        string uuid = GetAttrValue(matched, "UUID") ?? string.Empty;
+        string name = GetAttrValue(matched, "Name") ?? string.Empty;
+        string folder = GetAttrValue(matched, "Folder") ?? string.Empty;
+        string? version64 = GetAttrValue(matched, "Version64");
+        string? md5 = GetAttrValue(matched, "MD5");
+        string? publishHandle = GetAttrValue(matched, "PublishHandle");
+
+        return new CampaignModuleInfo(
+            uuid,
+            name,
+            folder,
+            version64,
+            LspkPakReader.FormatVersion64(version64),
+            md5,
+            publishHandle);
+    }
+
+    private static List<(ModSettingsEntry Entry, string? Md5, string? PublishHandle)> ReadModSettingsEntriesInternal(
+        string lsxPath,
+        bool includeBaseGameModules)
+    {
+        var result = new List<(ModSettingsEntry Entry, string? Md5, string? PublishHandle)>();
         if (string.IsNullOrWhiteSpace(lsxPath) || !File.Exists(lsxPath))
         {
             return result;
@@ -90,15 +268,17 @@ public static class Bg3LoadOrderService
             string name = GetAttrValue(moduleNode, "Name") ?? string.Empty;
             string folder = GetAttrValue(moduleNode, "Folder") ?? string.Empty;
             string? version64 = GetAttrValue(moduleNode, "Version64");
+            string? md5 = GetAttrValue(moduleNode, "MD5");
+            string? publishHandle = GetAttrValue(moduleNode, "PublishHandle");
 
-            if (IsBaseGameModule(uuid, folder))
+            if (!includeBaseGameModules && IsBaseGameModule(uuid, folder))
             {
                 continue;
             }
 
             if (!string.IsNullOrWhiteSpace(uuid))
             {
-                result.Add(new ModSettingsEntry(uuid, name, folder, version64));
+                result.Add((new ModSettingsEntry(uuid, name, folder, version64), md5, publishHandle));
             }
         }
 
@@ -107,7 +287,7 @@ public static class Bg3LoadOrderService
 
     /// <summary>
     /// Updates modsettings.lsx with the supplied ordered mods while creating a .bak backup first
-    /// and preserving base-game entries (such as GustavX).
+    /// and matching BG3ModManager's exact XML formatting, campaign module node, and UTF-8 (no BOM) output.
     /// </summary>
     public static void WriteModSettingsLsx(string lsxPath, IEnumerable<ModEntry> orderedMods)
     {
@@ -124,101 +304,175 @@ public static class Bg3LoadOrderService
             Directory.CreateDirectory(dir);
         }
 
-        XDocument doc;
+        XDocument? existingDoc = null;
         if (File.Exists(lsxPath))
         {
             File.Copy(lsxPath, lsxPath + ".bak", overwrite: true);
-            doc = XDocument.Load(lsxPath);
-        }
-        else
-        {
-            doc = CreateDefaultModSettingsDocument();
-        }
-
-        XElement? modsNode = doc.Descendants("node")
-            .FirstOrDefault(n => string.Equals((string?)n.Attribute("id"), "Mods", StringComparison.OrdinalIgnoreCase));
-
-        if (modsNode is null)
-        {
-            doc = CreateDefaultModSettingsDocument();
-            modsNode = doc.Descendants("node")
-                .First(n => string.Equals((string?)n.Attribute("id"), "Mods", StringComparison.OrdinalIgnoreCase));
-        }
-
-        XElement? children = modsNode.Element("children");
-        if (children is null)
-        {
-            children = new XElement("children");
-            modsNode.Add(children);
-        }
-
-        List<XElement> preservedBaseNodes = children.Elements("node")
-            .Where(n =>
+            try
             {
-                if (!string.Equals((string?)n.Attribute("id"), "ModuleShortDesc", StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-
-                string uuid = GetAttrValue(n, "UUID") ?? string.Empty;
-                string folder = GetAttrValue(n, "Folder") ?? string.Empty;
-                return IsBaseGameModule(uuid, folder);
-            })
-            .Select(n => new XElement(n))
-            .ToList();
-
-        if (preservedBaseNodes.Count == 0)
-        {
-            preservedBaseNodes.Add(BuildModuleShortDescElement(
-                folder: "GustavX",
-                md5: "7bda6398eec6be9d83fdc1e9d7f49ca1",
-                name: "GustavX",
-                publishHandle: "0",
-                uuid: "cb555efe-2d9e-131f-8195-a89329d218ea",
-                version64: "145241946983020728"));
+                existingDoc = XDocument.Load(lsxPath);
+            }
+            catch
+            {
+                existingDoc = null;
+            }
         }
 
-        children.RemoveAll();
-        foreach (XElement baseNode in preservedBaseNodes)
-        {
-            children.Add(baseNode);
-        }
+        string formattedXml = GenerateModSettingsXml(orderedMods, existingDoc);
+        string tmp = lsxPath + ".tmp";
+        File.WriteAllBytes(tmp, Utf8NoBom.GetBytes(formattedXml));
+        File.Move(tmp, lsxPath, overwrite: true);
+    }
+
+    /// <summary>
+    /// Generates BG3ModManager-compatible modsettings.lsx XML (UTF-8 declaration, 2-space indent,
+    /// single campaign ModuleShortDesc first, active orderable mods following, CRLF line endings).
+    /// </summary>
+    public static string GenerateModSettingsXml(IEnumerable<ModEntry> orderedMods, XDocument? existingDoc = null)
+    {
+        XDocument doc = CreateDefaultModSettingsDocument();
+        XElement children = doc.Descendants("node")
+            .First(n => string.Equals((string?)n.Attribute("id"), "Mods", StringComparison.OrdinalIgnoreCase))
+            .Element("children")!;
+
+        XElement campaignNode = ResolveCampaignModuleElement(existingDoc);
+        children.Add(campaignNode);
 
         var writtenUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (ModEntry mod in orderedMods)
         {
-            if (string.IsNullOrWhiteSpace(mod.Uuid) || !mod.HasMetaLsx || mod.EffectiveOverrideKind == OverrideKind.StandaloneOverride)
+            if (string.IsNullOrWhiteSpace(mod.Uuid))
             {
                 continue;
             }
 
-            if (IsBaseGameModule(mod.Uuid, mod.FolderName ?? string.Empty))
+            string uuid = mod.Uuid.Trim();
+            if (!Guid.TryParse(uuid, out _) ||
+                !mod.HasMetaLsx ||
+                mod.EffectiveOverrideKind == OverrideKind.StandaloneOverride ||
+                IsBaseGameModule(uuid, mod.FolderName))
             {
                 continue;
             }
 
-            if (!writtenUuids.Add(mod.Uuid))
+            if (!writtenUuids.Add(uuid))
             {
                 continue;
             }
 
             children.Add(BuildModuleShortDescElement(
-                folder: mod.FolderName ?? mod.DisplayName,
+                folder: !string.IsNullOrWhiteSpace(mod.FolderName) ? mod.FolderName : mod.DisplayName,
                 md5: mod.Md5 ?? string.Empty,
                 name: mod.DisplayName,
-                publishHandle: string.IsNullOrWhiteSpace(mod.PublishHandle) ? "0" : mod.PublishHandle,
-                uuid: mod.Uuid,
-                version64: string.IsNullOrWhiteSpace(mod.Version64) ? "36028797018963968" : mod.Version64));
+                publishHandle: NormalizePublishHandle(mod.PublishHandle),
+                uuid: uuid,
+                version64: NormalizeVersion64(mod.Version64)));
         }
 
-        string tmp = lsxPath + ".tmp";
-        doc.Save(tmp);
-        File.Move(tmp, lsxPath, overwrite: true);
+        // Format identically to BG3ModManager (DivinityModDataLoader.ExportModSettingsToFileAsync):
+        // XmlDocument + XmlTextWriter(Indentation = 2, Formatting.Indented) -> UTF-8 without BOM.
+        var xmlDoc = new XmlDocument();
+        xmlDoc.LoadXml(doc.ToString(SaveOptions.DisableFormatting));
+        if (xmlDoc.FirstChild is XmlDeclaration decl)
+        {
+            decl.Encoding = "UTF-8";
+        }
+        else
+        {
+            xmlDoc.InsertBefore(xmlDoc.CreateXmlDeclaration("1.0", "UTF-8", null), xmlDoc.DocumentElement);
+        }
+
+        using var sw = new StringWriter { NewLine = "\r\n" };
+        using (var xw = new XmlTextWriter(sw)
+        {
+            Formatting = Formatting.Indented,
+            Indentation = 2
+        })
+        {
+            xmlDoc.WriteTo(xw);
+        }
+
+        return sw.ToString()
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("\n", "\r\n", StringComparison.Ordinal);
     }
 
-    private static bool IsBaseGameModule(string uuid, string folder)
+    public static bool IsBaseGameModule(string? uuid, string? folder)
     {
-        return BaseModuleUuids.Contains(uuid) || BaseModuleFolders.Contains(folder);
+        return (!string.IsNullOrWhiteSpace(uuid) && BaseModuleUuids.Contains(uuid.Trim())) ||
+               (!string.IsNullOrWhiteSpace(folder) && BaseModuleFolders.Contains(folder.Trim()));
+    }
+
+    private static XElement ResolveCampaignModuleElement(XDocument? existingDoc)
+    {
+        List<XElement> candidates = existingDoc?
+            .Descendants("node")
+            .Where(n => string.Equals((string?)n.Attribute("id"), "ModuleShortDesc", StringComparison.OrdinalIgnoreCase))
+            .ToList() ?? new List<XElement>();
+
+        XElement? matched = null;
+        for (int i = 0; i < CampaignPriorityUuids.Length; i++)
+        {
+            string targetUuid = CampaignPriorityUuids[i];
+            string targetFolder = CampaignPriorityFolders[i];
+            matched = candidates.FirstOrDefault(n =>
+                string.Equals(GetAttrValue(n, "UUID"), targetUuid, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(GetAttrValue(n, "Folder"), targetFolder, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+            {
+                break;
+            }
+        }
+
+        if (matched is not null)
+        {
+            string uuid = GetAttrValue(matched, "UUID") ?? "cb555efe-2d9e-131f-8195-a89329d218ea";
+            string folder = GetAttrValue(matched, "Folder") ?? "GustavX";
+            string name = GetAttrValue(matched, "Name") ?? folder;
+            string md5 = GetAttrValue(matched, "MD5") ?? string.Empty;
+            string publishHandle = NormalizePublishHandle(GetAttrValue(matched, "PublishHandle"));
+            string version64 = NormalizeVersion64(GetAttrValue(matched, "Version64"), fallback: "145241946983020728");
+
+            return BuildModuleShortDescElement(folder, md5, name, publishHandle, uuid, version64);
+        }
+
+        return BuildModuleShortDescElement(
+            folder: "GustavX",
+            md5: "7bda6398eec6be9d83fdc1e9d7f49ca1",
+            name: "GustavX",
+            publishHandle: "0",
+            uuid: "cb555efe-2d9e-131f-8195-a89329d218ea",
+            version64: "145241946983020728");
+    }
+
+    private static string NormalizePublishHandle(string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value) &&
+            ulong.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong parsed))
+        {
+            return parsed.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return "0";
+    }
+
+    private static string NormalizeVersion64(string? value, string fallback = DefaultModVersion64)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            string trimmed = value.Trim();
+            if (long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out long signed) && signed != 0)
+            {
+                return signed.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (ulong.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong unsigned) && unsigned != 0)
+            {
+                return unchecked((long)unsigned).ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
+        return fallback;
     }
 
     private static string? GetAttrValue(XElement moduleNode, string attributeId)

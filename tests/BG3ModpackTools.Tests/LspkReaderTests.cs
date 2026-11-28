@@ -1,6 +1,7 @@
 using System.Text;
 using BG3ModpackTools.Core.Lspk;
 using BG3ModpackTools.Core.Models;
+using BG3ModpackTools.Core.Services;
 
 namespace BG3ModpackTools.Tests;
 
@@ -12,6 +13,7 @@ internal static class LspkReaderTests
         TestV18CompressionFormatsAndVersionDecoding();
         TestV16FormatParsing();
         TestOverrideDetectionRules();
+        TestLegacyVersionAttributeAndCacheUpgrade();
     }
 
     private static void TestLz4MatchAndOverlapDecompression()
@@ -154,18 +156,79 @@ internal static class LspkReaderTests
             TestAssert.True(mcmInfo.IsDetectedOverride, "Mods/MainUI + Public/Game/Credits must flag override");
             TestAssert.Equal(OverrideKind.MergedOverride, mcmInfo.OverrideKind, "MCM must be MergedOverride");
 
-            // 6. Meta.lsx + Video/ + Public/Shared/GUI/placeholder.txt (no mod-own files) => StandaloneOverride (NoIntro pattern)
+            // 6. Meta.lsx + Video/ + Public/Shared/ + Toolkit UI icon + Localization (no mod-own files) => StandaloneOverride (NoIntro pattern)
             string videoPak = Path.Combine(temp, "NoIntro.pak");
             string meta6 = TestPakBuilder.BuildMetaLsx("NoIntro", "7fa55404-7280-11ed-4c26-63116a161862", "NoIntro");
             TestPakBuilder.CreatePakV18(videoPak, new[]
             {
                 ("Mods/NoIntroPak/meta.lsx", Encoding.UTF8.GetBytes(meta6), TestPakBuilder.PayloadCompression.None),
                 ("Public/Shared/GUI/placeholder.txt", new byte[] { 2 }, TestPakBuilder.PayloadCompression.None),
+                ("Public/Game/GUI/Assets/ControllerUIIcons/icon.dds", new byte[] { 3 }, TestPakBuilder.PayloadCompression.None),
+                ("Localization/English/nointro.loca", new byte[] { 4 }, TestPakBuilder.PayloadCompression.None),
                 ("Video/Splash_Logo_Larian.bk2", new byte[] { 7 }, TestPakBuilder.PayloadCompression.None)
             });
             PakInfo videoInfo = LspkPakReader.ReadPakInfo(videoPak);
             TestAssert.True(videoInfo.IsDetectedOverride, "Video/ must flag override");
-            TestAssert.Equal(OverrideKind.StandaloneOverride, videoInfo.OverrideKind, "NoIntro must be StandaloneOverride");
+            TestAssert.Equal(OverrideKind.StandaloneOverride, videoInfo.OverrideKind, "NoIntro with icon & localization must remain StandaloneOverride");
+        }
+        finally
+        {
+            TryDeleteDir(temp);
+        }
+    }
+
+    private static void TestLegacyVersionAttributeAndCacheUpgrade()
+    {
+        string temp = CreateTempDir();
+        try
+        {
+            // Legacy meta.lsx using id="Version" instead of id="Version64" (True Initiative pattern)
+            string legacyMeta = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <save>
+                  <version major="4" minor="0" revision="6" build="5" />
+                  <region id="Config">
+                    <node id="root">
+                      <children>
+                        <node id="ModuleInfo">
+                          <attribute id="Folder" type="LSString" value="True Initiative" />
+                          <attribute id="MD5" type="LSString" value="" />
+                          <attribute id="Name" type="FixedString" value="True Initiative" />
+                          <attribute id="UUID" type="FixedString" value="de1b71ed-acc7-4364-82df-4a91e4cf86be" />
+                          <attribute id="Version" type="int64" value="144115188075855912" />
+                        </node>
+                      </children>
+                    </node>
+                  </region>
+                </save>
+                """;
+
+            string pakPath = Path.Combine(temp, "TrueInitiative.pak");
+            TestPakBuilder.CreatePakV18(pakPath, new[]
+            {
+                ("Mods/True Initiative/meta.lsx", Encoding.UTF8.GetBytes(legacyMeta), TestPakBuilder.PayloadCompression.None),
+                ("Public/True Initiative/Stats/Generated/Data/Data.txt", "stat"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+            });
+
+            PakInfo info = LspkPakReader.ReadPakInfo(pakPath);
+            TestAssert.Equal("144115188075855912", info.Version64, "Legacy Version attribute must populate Version64");
+            TestAssert.Equal("4.0.0.40", info.VersionString, "Legacy Version64 decoded string");
+
+            // Cache schema upgrade: stale MetadataSchemaVersion refreshes parsed metadata without losing existing SHA-256
+            var cache = new PakMetadataCache { SchemaVersion = 2 };
+            (_, string computedSha, bool firstUpdated) = HashService.InspectPakCachedAsync(pakPath, cache, computeHash: true).GetAwaiter().GetResult();
+            TestAssert.True(firstUpdated, "Initial cache population updates cache");
+
+            string fullPakPath = Path.GetFullPath(pakPath);
+            cache.Entries[fullPakPath].MetadataSchemaVersion = 0;
+            cache.Entries[fullPakPath].Version64 = null;
+            cache.Entries[fullPakPath].VersionString = null;
+
+            (PakInfo refreshed, string reusedSha, bool upgradeUpdated) = HashService.InspectPakCachedAsync(pakPath, cache, computeHash: true).GetAwaiter().GetResult();
+            TestAssert.True(upgradeUpdated, "Outdated MetadataSchemaVersion triggers metadata refresh");
+            TestAssert.Equal(computedSha, reusedSha, "Existing SHA-256 preserved during metadata upgrade");
+            TestAssert.Equal("144115188075855912", refreshed.Version64, "Refreshed Version64 after cache schema upgrade");
+            TestAssert.Equal(PakMetadataCache.CurrentSchemaVersion, cache.Entries[fullPakPath].MetadataSchemaVersion, "Updated MetadataSchemaVersion");
         }
         finally
         {

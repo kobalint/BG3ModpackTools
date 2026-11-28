@@ -140,6 +140,15 @@
                             </DockPanel>
                         </RadioButton>
 
+                        <RadioButton x:Name="NavVerify" Style="{StaticResource NavButton}" Checked="OnNavChecked">
+                            <DockPanel LastChildFill="True">
+                                <Border x:Name="NavVerifyAlertBadge" DockPanel.Dock="Right" Background="{DynamicResource BrushBadgeCrimsonBg}" CornerRadius="10" Padding="7,1" Margin="6,0,0,0" Visibility="Collapsed">
+                                    <TextBlock x:Name="NavVerifyAlertCount" Text="0" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushCrimson}" />
+                                </Border>
+                                <TextBlock Text="{helpers:Loc Nav.Verify}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </RadioButton>
+
                         <RadioButton x:Name="NavLibrary" Style="{StaticResource NavButton}" Checked="OnNavChecked">
                             <DockPanel LastChildFill="True">
                                 <Border DockPanel.Dock="Right" Background="{DynamicResource BrushBgElevated}" CornerRadius="10" Padding="7,1" Margin="6,0,0,0">

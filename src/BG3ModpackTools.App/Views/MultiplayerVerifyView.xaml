@@ -1,0 +1,331 @@
+<UserControl x:Class="BG3ModpackTools.App.Views.MultiplayerVerifyView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:helpers="clr-namespace:BG3ModpackTools.App.Helpers"
+             SizeChanged="OnViewSizeChanged">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header & Actions Card -->
+        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="{helpers:Loc Verify.Title}" />
+                        <TextBlock Style="{StaticResource MutedCaption}" Text="{helpers:Loc Verify.Subtitle}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="FingerprintPillsPanel"
+                                Grid.Row="0"
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Right">
+                        <TextBlock x:Name="ModsFingerprintPill"
+                                   FontFamily="Consolas"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource BrushAccentSoft}"
+                                   HorizontalAlignment="Right" />
+                        <TextBlock x:Name="OrderFingerprintPill"
+                                   FontFamily="Consolas"
+                                   FontSize="11.5"
+                                   Style="{StaticResource MutedCaption}"
+                                   HorizontalAlignment="Right" />
+                    </StackPanel>
+                </Grid>
+
+                <WrapPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ScanModsButton"
+                            Content="{helpers:Loc Verify.Btn.ScanMods}"
+                            Style="{StaticResource AccentButton}"
+                            Click="OnScanModsClick"
+                            Margin="0,0,8,4" />
+                    <Button x:Name="VerifyGameFolderButton"
+                            Content="{helpers:Loc Verify.Btn.VerifyGameFolder}"
+                            Click="OnVerifyGameFolderClick"
+                            Margin="0,0,10,4" />
+                    <CheckBox x:Name="ForceRehashCheck"
+                              Content="{helpers:Loc Verify.Opt.ForceRehash}"
+                              ToolTip="{helpers:Loc Verify.Opt.ForceRehashTooltip}"
+                              VerticalAlignment="Center"
+                              Margin="0,0,10,4" />
+                    <CheckBox x:Name="HashPatchPaksCheck"
+                              Content="{helpers:Loc Verify.Opt.HashPatchPaks}"
+                              ToolTip="{helpers:Loc Verify.Opt.HashPatchPaksTooltip}"
+                              VerticalAlignment="Center"
+                              Margin="0,0,12,4" />
+                    <Button x:Name="ExportSnapshotButton"
+                            Content="{helpers:Loc Verify.Btn.ExportSnapshot}"
+                            Click="OnExportSnapshotClick"
+                            Margin="0,0,8,4"
+                            IsEnabled="False" />
+                    <Button x:Name="CompareSnapshotButton"
+                            Content="{helpers:Loc Verify.Btn.CompareSnapshot}"
+                            Click="OnCompareSnapshotClick"
+                            Margin="0,0,8,4" />
+                    <Button x:Name="ClearComparisonButton"
+                            Content="{helpers:Loc Verify.Btn.ClearComparison}"
+                            Click="OnClearComparisonClick"
+                            Margin="0,0,8,4"
+                            Visibility="Collapsed" />
+                    <Button x:Name="CopyReportButton"
+                            Content="{helpers:Loc Verify.Btn.CopyReport}"
+                            Click="OnCopyReportClick"
+                            Margin="0,0,0,4"
+                            IsEnabled="False" />
+                </WrapPanel>
+            </Grid>
+        </Border>
+
+        <!-- Summary KPI Strip -->
+        <UniformGrid x:Name="KpiStrip" Grid.Row="1" Columns="6" Margin="-3,0,-3,10">
+            <Border Style="{StaticResource CardBorder}" Margin="3" Padding="10">
+                <StackPanel>
+                    <TextBlock Text="{helpers:Loc Verify.Kpi.ModsInFolder}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="KpiModsCount" Text="0" FontSize="18" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardBorder}" Margin="3" Padding="10">
+                <StackPanel>
+                    <TextBlock Text="{helpers:Loc Verify.Kpi.ActiveInLsx}" FontSize="11" Foreground="{DynamicResource BrushGreen}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="KpiActiveCount" Text="0" FontSize="18" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardBorder}" Margin="3" Padding="10">
+                <StackPanel>
+                    <TextBlock Text="{helpers:Loc Verify.Kpi.ModsFingerprint}" FontSize="11" Foreground="{DynamicResource BrushBlue}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="KpiFingerprint" Text="-" FontSize="16" FontWeight="Bold" FontFamily="Consolas" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardBorder}" Margin="3" Padding="10">
+                <StackPanel>
+                    <TextBlock x:Name="KpiFourthHeader" Text="{helpers:Loc Verify.Kpi.OverridesDupes}" FontSize="11" Foreground="{DynamicResource BrushAmber}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="KpiFourthValue" Text="-" FontSize="16" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardBorder}" Margin="3" Padding="10">
+                <StackPanel>
+                    <TextBlock Text="{helpers:Loc Verify.Kpi.GameFolder}" FontSize="11" Foreground="{DynamicResource BrushCrimson}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="KpiGameFolder" Text="-" FontSize="16" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardBorder}" Margin="3" Padding="10">
+                <StackPanel>
+                    <TextBlock Text="{helpers:Loc Verify.Kpi.GameSe}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="KpiGameSe" Text="-" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- Sub-View Switcher, Search & Filter Bar -->
+        <Grid Grid.Row="2" Margin="0,0,0,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <WrapPanel x:Name="SubViewPanel" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                <RadioButton x:Name="SubViewModsRadio"
+                             Content="{helpers:Loc Verify.Kpi.ModsInFolder}"
+                             IsChecked="True"
+                             Checked="OnSubViewChanged"
+                             FontWeight="SemiBold"
+                             Margin="0,2,10,2" />
+                <RadioButton x:Name="SubViewGameRadio"
+                             Content="{helpers:Loc Verify.Kpi.GameFolder}"
+                             Checked="OnSubViewChanged"
+                             FontWeight="SemiBold"
+                             Margin="0,2,10,2" />
+                <RadioButton x:Name="SubViewCompareRadio"
+                             Content="{helpers:Loc Verify.Kpi.CompareDiffs}"
+                             Checked="OnSubViewChanged"
+                             FontWeight="SemiBold"
+                             Visibility="Collapsed"
+                             Margin="0,2,0,2" />
+            </WrapPanel>
+
+            <TextBox x:Name="SearchBox"
+                     Grid.Row="0"
+                     Grid.Column="1"
+                     MinWidth="160"
+                     TextChanged="OnSearchChanged"
+                     ToolTip="{helpers:Loc Verify.SearchTooltip}" />
+
+            <WrapPanel x:Name="FilterPanel" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <RadioButton x:Name="FilterAll" Content="{helpers:Loc Common.All}" IsChecked="True" Checked="OnFilterChanged" Margin="0,2,10,2" />
+                <RadioButton x:Name="FilterIssues" Content="{helpers:Loc Verify.Filter.Issues}" Checked="OnFilterChanged" Margin="0,2,10,2" />
+                <RadioButton x:Name="FilterWarnOvr" Content="{helpers:Loc Verify.Filter.WarningsOverrides}" Checked="OnFilterChanged" Margin="0,2,10,2" />
+                <RadioButton x:Name="FilterOk" Content="{helpers:Loc Verify.Filter.OkMatch}" Checked="OnFilterChanged" Margin="0,2,0,2" />
+            </WrapPanel>
+        </Grid>
+
+        <!-- Grid Host: Mods Hashes / Game Folder GustavX Audit / Peer System Compare -->
+        <Grid Grid.Row="3">
+            <!-- 1. Mods Hashes Grid (Local + Comparison Diffs) -->
+            <DataGrid x:Name="ModsGrid"
+                      IsReadOnly="True"
+                      SelectionMode="Extended"
+                      SelectionChanged="OnGridSelectionChanged"
+                      MouseDoubleClick="OnInspectSelectedClick">
+                <DataGrid.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="{helpers:Loc Verify.Menu.CopyHash}" Click="OnCopySelectedClick" />
+                        <MenuItem Header="{helpers:Loc Verify.Menu.InspectPak}" Click="OnInspectSelectedClick" />
+                        <MenuItem Header="{helpers:Loc Verify.Menu.OpenExplorer}" Click="OnOpenSelectedInExplorerClick" />
+                    </ContextMenu>
+                </DataGrid.ContextMenu>
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Verify.Col.Status" Width="135">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Background="{Binding StatusBg}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                    <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusFg}" FontSize="11.5" FontWeight="SemiBold" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Order" Binding="{Binding OrderDisplay}" Width="74" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Name" Binding="{Binding DisplayName}" Width="1.4*" MinWidth="140" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.PakFile" Binding="{Binding PakFileDisplay}" Width="1.3*" MinWidth="130" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Version" Binding="{Binding VersionDisplay}" Width="86" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Size" Binding="{Binding SizeDisplay}" Width="78" />
+                    <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Verify.Col.LocalSha" Width="118">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding LocalShaShort}"
+                                           ToolTip="{Binding LocalShaFull}"
+                                           FontFamily="Consolas"
+                                           FontSize="11.5"
+                                           VerticalAlignment="Center" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn x:Name="RemoteShaColumn" helpers:LocHelper.HeaderKey="Verify.Col.RemoteSha" Width="118" Visibility="Collapsed">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding RemoteShaShort}"
+                                           ToolTip="{Binding RemoteShaFull}"
+                                           FontFamily="Consolas"
+                                           FontSize="11.5"
+                                           VerticalAlignment="Center" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Verify.Col.Override" Width="105">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Background="{Binding OverrideBg}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                    <TextBlock Text="{Binding OverrideLabel}" Foreground="{Binding OverrideFg}" FontSize="11.5" FontWeight="SemiBold" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Notes" Binding="{Binding Notes}" Width="1.5*" MinWidth="150" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <!-- 2. Whole Game Folder (GustavX) Findings Grid -->
+            <DataGrid x:Name="GameFolderGrid"
+                      IsReadOnly="True"
+                      SelectionMode="Extended"
+                      Visibility="Collapsed"
+                      SelectionChanged="OnGridSelectionChanged"
+                      MouseDoubleClick="OnOpenSelectedInExplorerClick">
+                <DataGrid.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="{helpers:Loc Verify.Menu.OpenExplorer}" Click="OnOpenSelectedInExplorerClick" />
+                        <MenuItem Header="{helpers:Loc Verify.Menu.CopyHash}" Click="OnCopySelectedClick" />
+                    </ContextMenu>
+                </DataGrid.ContextMenu>
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Verify.Col.Severity" Width="125">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Background="{Binding SeverityBg}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                    <TextBlock Text="{Binding SeverityLabel}" Foreground="{Binding SeverityFg}" FontSize="11.5" FontWeight="SemiBold" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Category" Binding="{Binding Category}" Width="155" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.RelPath" Binding="{Binding RelativePath}" Width="1.2*" MinWidth="150" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.FilesSize" Binding="{Binding FilesSizeDisplay}" Width="115" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Title" Binding="{Binding Title}" Width="1.4*" MinWidth="180" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Details" Binding="{Binding Details}" Width="2*" MinWidth="220" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <!-- 3. Peer System Checks Grid -->
+            <DataGrid x:Name="SystemCompareGrid"
+                      IsReadOnly="True"
+                      SelectionMode="Extended"
+                      Visibility="Collapsed"
+                      SelectionChanged="OnGridSelectionChanged">
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Verify.Col.Status" Width="115">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Background="{Binding SeverityBg}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                    <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding SeverityFg}" FontSize="11.5" FontWeight="SemiBold" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.CheckName" Binding="{Binding Label}" Width="1.1*" MinWidth="170" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.LocalValue" Binding="{Binding LocalValue}" Width="1.3*" MinWidth="180" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.RemoteValue" Binding="{Binding RemoteValue}" Width="1.3*" MinWidth="180" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Notes" Binding="{Binding Notes}" Width="1.6*" MinWidth="200" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+
+        <!-- Bottom Action & Summary Bar -->
+        <DockPanel Grid.Row="4" Margin="0,10,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="CopySelectedButton"
+                        Content="{helpers:Loc Verify.Btn.CopySelected}"
+                        Click="OnCopySelectedClick"
+                        Margin="0,0,8,0"
+                        IsEnabled="False" />
+                <Button x:Name="InspectSelectedButton"
+                        Content="{helpers:Loc Verify.Btn.InspectPak}"
+                        Click="OnInspectSelectedClick"
+                        Margin="0,0,8,0"
+                        IsEnabled="False" />
+                <Button x:Name="OpenExplorerButton"
+                        Content="{helpers:Loc Verify.Btn.OpenExplorer}"
+                        Click="OnOpenSelectedInExplorerClick"
+                        IsEnabled="False" />
+            </StackPanel>
+            <TextBlock x:Name="SummaryBannerText"
+                       VerticalAlignment="Center"
+                       Style="{StaticResource MutedCaption}"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="0,0,12,0" />
+        </DockPanel>
+    </Grid>
+</UserControl>

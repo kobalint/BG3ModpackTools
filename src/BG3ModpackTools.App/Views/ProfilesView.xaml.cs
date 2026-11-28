@@ -742,6 +742,11 @@ public partial class ProfilesView : UserControl
             return;
         }
 
+        if (!EnsureAllowedToModifyProfileLoadOrder(profile, writeLinkedJson: false, writeModSettingsLsxIfActive: true))
+        {
+            return;
+        }
+
         try
         {
             _state.SetBusy(true, Loc.T("Profiles.Sync.Busy"));
@@ -755,8 +760,35 @@ public partial class ProfilesView : UserControl
                 _state.Cache,
                 existingProfile: profile));
 
+            ModLibraryService.LoadOrderSyncResult? sync = null;
+            string? syncError = null;
+            if (string.Equals(_state.Db.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!EnsureAllowedToModifyProfileLoadOrder(profile, writeLinkedJson: false, writeModSettingsLsxIfActive: true))
+                {
+                    syncError = "Baldur's Gate 3 is running; skipped updating modsettings.lsx.";
+                }
+                else
+                {
+                    try
+                    {
+                        sync = ModLibraryService.WriteProfileLoadOrderFiles(
+                            profile,
+                            _state.Settings,
+                            _state.Db,
+                            writeLinkedJson: false,
+                            writeModSettingsLsxIfActive: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        syncError = ex.Message;
+                    }
+                }
+            }
+
             _state.SaveLibraryAndCache();
             _state.Log(Loc.F("Profiles.Sync.Log", profile.Name, Path.GetFileName(profile.LinkedOrderJsonPath), profile.ModIds.Count, missing.Count));
+            LogSyncResult(sync, syncError);
             _state.NotifyStateChanged();
         }
         catch (Exception ex)
@@ -800,14 +832,13 @@ public partial class ProfilesView : UserControl
         }
 
         var modMap = _state.Db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        var seenUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var entries = profile.ModIds
             .Select(id => modMap.TryGetValue(id, out ModEntry? m) ? m : null)
-            .Where(m => m is not null &&
-                        !string.IsNullOrWhiteSpace(m.Uuid) &&
-                        m.HasMetaLsx &&
-                        m.EffectiveOverrideKind != OverrideKind.StandaloneOverride)
+            .Where(m => m is not null && !ModLibraryService.IsJsonCompanionMod(m))
             .Cast<ModEntry>()
-            .Select(m => new Bg3OrderEntry { Uuid = m.Uuid!, Name = m.DisplayName })
+            .Where(m => seenUuids.Add(m.Uuid!.Trim()))
+            .Select(m => new Bg3OrderEntry { Uuid = m.Uuid!.Trim(), Name = m.DisplayName })
             .ToList();
 
         Bg3LoadOrderService.SaveOrderJson(dlg.FileName, entries);

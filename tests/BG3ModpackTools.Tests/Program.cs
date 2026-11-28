@@ -16,6 +16,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("ArchiveImportTests", ArchiveImportTests.RunAllAsync),
     ("ProfileSwitchTests", ProfileSwitchTests.RunAllAsync),
     ("LoadOrderReviewTests", LoadOrderReviewTests.RunAllAsync),
+    ("MultiplayerVerifyTests", MultiplayerVerifyTests.RunAllAsync),
     ("GameProcessGuardTests", GameProcessGuardTests.RunAllAsync),
     ("ProfileExportTests", ProfileExportTests.RunAllAsync),
     ("ScriptExtenderTests", ScriptExtenderTests.RunAllAsync),
