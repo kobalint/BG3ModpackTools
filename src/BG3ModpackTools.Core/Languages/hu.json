@@ -783,6 +783,17 @@
     "Verify.Dialog.ErrorTitle": "Ellenőrzési hiba",
     "Verify.ModNote.ActiveAtFormat": "Aktív a(z) #{0}. helyen a modsettings.lsx-ben",
     "Verify.ModNote.Inactive": "Inaktív a Mods/ mappában (nincs a modsettings.lsx-ben)",
-    "Verify.ModNote.DupUuid": "Duplikált Module UUID található a Mods/ mappában"
+    "Verify.ModNote.DupUuid": "Duplikált Module UUID található a Mods/ mappában",
+    "Verify.Alert.OrphanPatchTitle": "#1 Fő ok — Árva vagy eltérő Data\\Patch*.pak észlelve (GustavX mismatch fő oka)",
+    "Verify.Alert.OrphanPatchLocalDetailsFormat": "Gyanús, visszamaradt vagy elavult hotfix fájl(ok) a Data\\ mappában: {0}. A BG3 minden Data\\Patch*.pak fájlt betölt a GustavX.pak fölé, és a Steam/GOG Verify & Repair NEM törli az extra Patch*.pak fájlokat. A biztonsági mentésbe mozgatás jellemzően azonnal megoldja a GustavX eltérést.",
+    "Verify.Alert.OrphanPatchCompareLocalFormat": "A te gépeden extra Patch*.pak fájl(ok) vannak, amelyek hiányoznak a másik gépről: {0}. A Steam/GOG Verify & Repair NEM törli az árva Patch*.pak fájlokat — mozgasd át biztonsági mentésbe, majd indítsd újra a BG3-at.",
+    "Verify.Alert.OrphanPatchCompareRemoteFormat": "{0} gépén extra Patch*.pak fájl(ok) vannak, amelyek nálad nincsenek: {1}. Nézzétek át vagy mozgassátok biztonsági mentésbe a BG3\\Data\\ alatti maradék Patch*.pak fájlokat azon a gépen.",
+    "Verify.Alert.OrphanPatchCompareContentFormat": "A Data\\Patch*.pak fájl mérete vagy SHA-256 hash-e eltér a két gépen: {0}. Ellenőrizzétek a játékfájlokat mindkét gépen.",
+    "Verify.Btn.QuarantinePatchPaks": "Árva Patch*.pak mentésbe mozgatása...",
+    "Verify.Dialog.QuarantinePatchTitle": "Árva Data\\Patch*.pak biztonsági mentésbe mozgatása",
+    "Verify.Dialog.QuarantinePatchConfirmFormat": "Átmozgathatjuk az alábbi árva Data\\Patch*.pak fájl(oka)t a BG3\\Data\\ mappából egy visszaállítható biztonsági mappába?\n\n{0}\n\nCélmappa:\n{1}\n\nMegjegyzés: a Steam/GOG Verify & Repair nem törli a régi Patch*.pak fájlokat. Innen bármikor visszaállíthatóak.",
+    "Verify.Dialog.QuarantinePatchDoneFormat": "{0} fájl sikeresen átmozgatva a BG3\\Data\\ mappából ide:\n{1}\n\nAz ellenőrzés most újrafut.",
+    "Verify.Busy.QuarantinePatchPaks": "Árva Data\\Patch*.pak fájl(ok) mentésbe mozgatása...",
+    "Verify.Log.QuarantinedPatchPaks": "{0} árva Data\\Patch*.pak fájl mentésbe mozgatva: {1}"
   }
 }

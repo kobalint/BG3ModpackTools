@@ -174,6 +174,9 @@ public sealed class SnapshotComparisonReport
     public bool OverallMatch { get; set; }
     public List<SystemComparisonItem> SystemChecks { get; set; } = new();
     public List<ModComparisonItem> ModDiffs { get; set; } = new();
+    public List<string> LocalExtraPatchPaks { get; set; } = new();
+    public List<string> RemoteExtraPatchPaks { get; set; } = new();
+    public List<string> DifferentContentPatchPaks { get; set; } = new();
     public int MatchedCount { get; set; }
     public int HashMismatchCount { get; set; }
     public int OrderOrActiveMismatchCount { get; set; }

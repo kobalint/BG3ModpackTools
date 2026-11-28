@@ -15,6 +15,7 @@ internal static class MultiplayerVerifyTests
         await TestModsSha256ScanOrderAndCacheForceRefreshAsync();
         await TestCrossPcComparisonStatusesAsync();
         await TestGameFolderCleanVsGustavXDirtyAsync();
+        await TestOrphanedPatchPakNumberOnePriorityAndQuarantineAsync();
         await TestSnapshotJsonAndClipboardReportAsync();
     }
 
@@ -291,6 +292,168 @@ internal static class MultiplayerVerifyTests
         TestAssert.True(dirtySnap.GameFolderFindings.Any(f => f.RelativePath.Contains("modsettings.lsx", StringComparison.OrdinalIgnoreCase) && f.Severity == VerifySeverity.Critical), "Flags non-GustavX campaign in modsettings.lsx critical");
         TestAssert.True(dirtySnap.GameFolderFindings.Any(f => f.RelativePath.Contains("Data\\Editor", StringComparison.OrdinalIgnoreCase) && f.Severity == VerifySeverity.Warning), "Flags Data\\Editor warning");
         TestAssert.True(dirtySnap.GameFolderFindings.Any(f => f.RelativePath.Contains("StrayModDump_Folder", StringComparison.OrdinalIgnoreCase) && f.Severity == VerifySeverity.Warning), "Flags unexpected Game root folder warning");
+    }
+
+    private static async Task TestOrphanedPatchPakNumberOnePriorityAndQuarantineAsync()
+    {
+        // Case A: Stale Patch8_HotFix4.pak (60 days older than GustavX.pak) alongside clean HotFix9/10 and loose GustavX override -> Critical & #1 at index 0
+        using var localBox = new TempSandbox();
+        using var peerBox = new TempSandbox();
+
+        foreach (TempSandbox box in new[] { localBox, peerBox })
+        {
+            string binDir = Path.Combine(box.Settings.GameFolder, "bin");
+            Directory.CreateDirectory(binDir);
+            File.WriteAllBytes(Path.Combine(binDir, "bg3.exe"), "stub-exe"u8.ToArray());
+
+            TestPakBuilder.CreatePakV18(Path.Combine(box.Settings.DataFolder, "GustavX.pak"), new[]
+            {
+                ("Mods/GustavX/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("GustavX", GustavXUuid, "GustavX", "145241946983300916")), TestPakBuilder.PayloadCompression.None)
+            });
+            TestPakBuilder.CreatePakV18(Path.Combine(box.Settings.DataFolder, "Patch8_HotFix9.pak"), new[]
+            {
+                ("Mods/GustavX/hf9.txt", "hf9"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+            });
+            TestPakBuilder.CreatePakV18(Path.Combine(box.Settings.DataFolder, "Patch8_HotFix10.pak"), new[]
+            {
+                ("Mods/GustavX/hf10.txt", "hf10"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+            });
+
+            WriteCleanCampaignLsx(box.Settings.ModSettingsLsxPath, GustavXUuid, "GustavX", includeNoIntroInMods: false);
+        }
+
+        // Local has stale Patch8_HotFix4.pak AND a loose Data\Mods\GustavX folder; OrphanedPatchPak must rank strictly #1
+        string staleHotfix4Path = Path.Combine(localBox.Settings.DataFolder, "Patch8_HotFix4.pak");
+        TestPakBuilder.CreatePakV18(staleHotfix4Path, new[]
+        {
+            ("Mods/GustavX/hf4.txt", "stale-hf4"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+        File.SetLastWriteTimeUtc(staleHotfix4Path, DateTime.UtcNow.AddDays(-60));
+
+        Directory.CreateDirectory(Path.Combine(localBox.Settings.DataFolder, "Mods", "GustavX"));
+        File.WriteAllText(Path.Combine(localBox.Settings.DataFolder, "Mods", "GustavX", "story.div"), "loose");
+
+        VerificationSnapshot localSnap = await MultiplayerVerifyService.ScanGameFolderOnlyAsync(localBox.Settings);
+        VerificationSnapshot peerSnap = await MultiplayerVerifyService.ScanGameFolderOnlyAsync(peerBox.Settings);
+
+        TestAssert.True(localSnap.GameFolderFindings.Count >= 2, "Local findings include orphaned patch pak and loose GustavX override");
+        TestAssert.Equal(
+            MultiplayerVerifyService.OrphanedPatchPakCategory,
+            localSnap.GameFolderFindings[0].Category,
+            "OrphanedPatchPak must be sorted strictly #1 at GameFolderFindings[0]");
+        TestAssert.Equal(VerifySeverity.Critical, localSnap.GameFolderFindings[0].Severity, "Stale Patch8_HotFix4.pak flagged Critical");
+        TestAssert.True(
+            localSnap.GameFolderFindings[0].RelativePath.Contains("Patch8_HotFix4.pak", StringComparison.OrdinalIgnoreCase),
+            "Finding targets Data\\Patch8_HotFix4.pak");
+        TestAssert.False(
+            localSnap.GameFolderFindings.Any(f =>
+                f.Category == MultiplayerVerifyService.OrphanedPatchPakCategory &&
+                (f.RelativePath.Contains("HotFix9", StringComparison.OrdinalIgnoreCase) ||
+                 f.RelativePath.Contains("HotFix10", StringComparison.OrdinalIgnoreCase))),
+            "Valid HotFix9 and HotFix10 are not flagged");
+
+        // CompareSnapshots surfaces LocalExtraPatchPaks and puts Data\Patch*.pak Hotfixes at SystemChecks[0]
+        SnapshotComparisonReport cmp = MultiplayerVerifyService.CompareSnapshots(localSnap, peerSnap);
+        TestAssert.Equal(1, cmp.LocalExtraPatchPaks.Count, "LocalExtraPatchPaks captures Patch8_HotFix4.pak");
+        TestAssert.Equal("Patch8_HotFix4.pak", cmp.LocalExtraPatchPaks[0], "LocalExtraPatchPaks filename");
+        TestAssert.Equal("Data\\Patch*.pak Hotfixes", cmp.SystemChecks[0].Label, "Data\\Patch*.pak Hotfixes sorted #1 in SystemChecks");
+        TestAssert.False(cmp.SystemChecks[0].IsMatch, "Patch check fails before quarantine");
+        TestAssert.True(cmp.SystemChecks[0].Notes.Contains("Verify & Repair", StringComparison.OrdinalIgnoreCase), "Notes mention Verify & Repair limitation");
+
+        string report = MultiplayerVerifyService.BuildClipboardReport(localSnap, cmp);
+        TestAssert.True(report.Contains("#1 PRIORITY", StringComparison.OrdinalIgnoreCase), "Clipboard report highlights #1 PRIORITY block");
+
+        // Quarantine helper rejects GustavX.pak safely
+        bool rejectedGustavX = false;
+        try
+        {
+            MultiplayerVerifyService.QuarantinePatchPaksToBackup(
+                localBox.Settings,
+                new[] { Path.Combine(localBox.Settings.DataFolder, "GustavX.pak") });
+        }
+        catch (InvalidOperationException)
+        {
+            rejectedGustavX = true;
+        }
+
+        TestAssert.True(rejectedGustavX, "Quarantine refuses non-Patch core file GustavX.pak");
+
+        // Quarantine helper blocks while Baldur's Gate 3 is running
+        List<string> quarantinable = MultiplayerVerifyService.GetQuarantinableLocalPatchPakPaths(localBox.Settings, localSnap, cmp);
+        TestAssert.Equal(1, quarantinable.Count, "Only Patch8_HotFix4.pak is quarantinable");
+
+        bool blockedWhileRunning = false;
+        using (GameProcessGuard.OverrideForTests(() => new[]
+               {
+                   new RunningGameProcess(9999, "bg3", "Baldur's Gate 3 (Vulkan - bg3.exe)")
+               }))
+        {
+            try
+            {
+                MultiplayerVerifyService.QuarantinePatchPaksToBackup(localBox.Settings, quarantinable);
+            }
+            catch (GameRunningException)
+            {
+                blockedWhileRunning = true;
+            }
+        }
+
+        TestAssert.True(blockedWhileRunning, "Quarantine blocks while BG3 is running");
+        TestAssert.True(File.Exists(staleHotfix4Path), "Patch8_HotFix4.pak stays untouched when blocked");
+
+        // Quarantine Patch8_HotFix4.pak once game is closed and verify reversible backup + clean rescan
+        string backupDir = MultiplayerVerifyService.QuarantinePatchPaksToBackup(localBox.Settings, quarantinable);
+
+        TestAssert.False(File.Exists(staleHotfix4Path), "Patch8_HotFix4.pak removed from Data\\");
+        TestAssert.True(File.Exists(Path.Combine(backupDir, "Patch8_HotFix4.pak")), "Patch8_HotFix4.pak backed up");
+        TestAssert.True(File.Exists(Path.Combine(backupDir, "README_RESTORE.txt")), "Restore instructions written");
+        TestAssert.True(File.Exists(Path.Combine(localBox.Settings.DataFolder, "Patch8_HotFix9.pak")), "HotFix9 remains untouched");
+        TestAssert.True(File.Exists(Path.Combine(localBox.Settings.DataFolder, "Patch8_HotFix10.pak")), "HotFix10 remains untouched");
+        TestAssert.True(File.Exists(Path.Combine(localBox.Settings.DataFolder, "GustavX.pak")), "GustavX.pak remains untouched");
+
+        VerificationSnapshot afterSnap = await MultiplayerVerifyService.ScanGameFolderOnlyAsync(localBox.Settings);
+        SnapshotComparisonReport afterCmp = MultiplayerVerifyService.CompareSnapshots(afterSnap, peerSnap);
+        TestAssert.Equal(0, afterCmp.LocalExtraPatchPaks.Count, "No extra Patch PAKs after quarantine");
+        TestAssert.True(
+            afterCmp.SystemChecks.Single(c => c.Label == "Data\\Patch*.pak Hotfixes").IsMatch,
+            "Patch check passes after quarantine");
+
+        // Case B: Older major patch (Patch7_HotFix1.pak -> Critical) & large hotfix gap with same timestamp (Patch8_HotFix4.pak alongside HotFix9 -> Warning)
+        using var edgeBox = new TempSandbox();
+        string edgeBin = Path.Combine(edgeBox.Settings.GameFolder, "bin");
+        Directory.CreateDirectory(edgeBin);
+        File.WriteAllBytes(Path.Combine(edgeBin, "bg3.exe"), "stub"u8.ToArray());
+        TestPakBuilder.CreatePakV18(Path.Combine(edgeBox.Settings.DataFolder, "GustavX.pak"), new[]
+        {
+            ("Mods/GustavX/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("GustavX", GustavXUuid, "GustavX", "145241946983300916")), TestPakBuilder.PayloadCompression.None)
+        });
+        TestPakBuilder.CreatePakV18(Path.Combine(edgeBox.Settings.DataFolder, "Patch7_HotFix1.pak"), new[]
+        {
+            ("Mods/GustavX/p7.txt", "p7"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+        TestPakBuilder.CreatePakV18(Path.Combine(edgeBox.Settings.DataFolder, "Patch8_HotFix4.pak"), new[]
+        {
+            ("Mods/GustavX/hf4.txt", "hf4"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+        TestPakBuilder.CreatePakV18(Path.Combine(edgeBox.Settings.DataFolder, "Patch8_HotFix9.pak"), new[]
+        {
+            ("Mods/GustavX/hf9.txt", "hf9"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+        WriteCleanCampaignLsx(edgeBox.Settings.ModSettingsLsxPath, GustavXUuid, "GustavX", includeNoIntroInMods: false);
+
+        VerificationSnapshot edgeSnap = await MultiplayerVerifyService.ScanGameFolderOnlyAsync(edgeBox.Settings);
+        TestAssert.True(
+            edgeSnap.GameFolderFindings.Any(f =>
+                f.Category == MultiplayerVerifyService.OrphanedPatchPakCategory &&
+                f.RelativePath.Contains("Patch7_HotFix1.pak", StringComparison.OrdinalIgnoreCase) &&
+                f.Severity == VerifySeverity.Critical),
+            "Older major patch Patch7_HotFix1.pak flagged Critical");
+        TestAssert.True(
+            edgeSnap.GameFolderFindings.Any(f =>
+                f.Category == MultiplayerVerifyService.OrphanedPatchPakCategory &&
+                f.RelativePath.Contains("Patch8_HotFix4.pak", StringComparison.OrdinalIgnoreCase) &&
+                f.Severity == VerifySeverity.Warning),
+            "Hotfix gap Patch8_HotFix4.pak with reset timestamp flagged Warning");
     }
 
     private static async Task TestSnapshotJsonAndClipboardReportAsync()

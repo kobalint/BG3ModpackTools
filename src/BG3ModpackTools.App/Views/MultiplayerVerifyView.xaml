@@ -8,6 +8,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -136,8 +137,38 @@
             </Border>
         </UniformGrid>
 
+        <!-- #1 Priority Orphaned / Mismatched Data\Patch*.pak Alert Banner -->
+        <Border x:Name="OrphanPatchAlertBanner"
+                Grid.Row="2"
+                Visibility="Collapsed"
+                Background="{DynamicResource BrushBadgeCrimsonBg}"
+                BorderBrush="{DynamicResource BrushCrimson}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,8"
+                Margin="0,0,0,10">
+            <DockPanel LastChildFill="True">
+                <Button x:Name="QuarantineOrphanPatchButton"
+                        DockPanel.Dock="Right"
+                        Content="{helpers:Loc Verify.Btn.QuarantinePatchPaks}"
+                        Click="OnQuarantineOrphanPatchClick"
+                        VerticalAlignment="Center"
+                        Margin="12,0,0,0"
+                        Visibility="Collapsed" />
+                <StackPanel>
+                    <TextBlock x:Name="OrphanPatchAlertTitle"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource BrushCrimson}"
+                               TextWrapping="Wrap" />
+                    <TextBlock x:Name="OrphanPatchAlertDetails"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <!-- Sub-View Switcher, Search & Filter Bar -->
-        <Grid Grid.Row="2" Margin="0,0,0,8">
+        <Grid Grid.Row="3" Margin="0,0,0,8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -184,7 +215,7 @@
         </Grid>
 
         <!-- Grid Host: Mods Hashes / Game Folder GustavX Audit / Peer System Compare -->
-        <Grid Grid.Row="3">
+        <Grid Grid.Row="4">
             <!-- 1. Mods Hashes Grid (Local + Comparison Diffs) -->
             <DataGrid x:Name="ModsGrid"
                       IsReadOnly="True"
@@ -304,7 +335,7 @@
         </Grid>
 
         <!-- Bottom Action & Summary Bar -->
-        <DockPanel Grid.Row="4" Margin="0,10,0,0">
+        <DockPanel Grid.Row="5" Margin="0,10,0,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button x:Name="CopySelectedButton"
                         Content="{helpers:Loc Verify.Btn.CopySelected}"

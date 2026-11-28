@@ -140,8 +140,26 @@ public partial class MultiplayerVerifyView : UserControl
                     _comparison.LocalOnlyCount,
                     _comparison.RemoteOnlyCount));
                 RefreshPresentation();
-                SubViewCompareRadio.IsChecked = false;
-                SubViewModsRadio.IsChecked = true;
+                bool hasPatchMismatch = _comparison.LocalExtraPatchPaks.Count > 0 ||
+                                        _comparison.RemoteExtraPatchPaks.Count > 0 ||
+                                        _comparison.DifferentContentPatchPaks.Count > 0;
+                int totalModDiffs = _comparison.HashMismatchCount +
+                                    _comparison.OrderOrActiveMismatchCount +
+                                    _comparison.LocalOnlyCount +
+                                    _comparison.RemoteOnlyCount;
+                bool hasCriticalSystemOnly = totalModDiffs == 0 &&
+                                             _comparison.SystemChecks.Any(c => !c.IsMatch && c.Severity == VerifySeverity.Critical);
+
+                if (hasPatchMismatch || hasCriticalSystemOnly)
+                {
+                    SubViewModsRadio.IsChecked = false;
+                    SubViewCompareRadio.IsChecked = true;
+                }
+                else
+                {
+                    SubViewCompareRadio.IsChecked = false;
+                    SubViewModsRadio.IsChecked = true;
+                }
             }
         }
         catch (Exception ex)
@@ -194,6 +212,15 @@ public partial class MultiplayerVerifyView : UserControl
                 snapshot.GameFolderCriticalCount,
                 snapshot.GameFolderWarningCount));
             _state.NotifyStateChanged();
+
+            if (includeGameFolderAudit &&
+                _comparison is null &&
+                snapshot.GameFolderFindings.Any(f =>
+                    string.Equals(f.Category, MultiplayerVerifyService.OrphanedPatchPakCategory, StringComparison.OrdinalIgnoreCase) &&
+                    f.Severity == VerifySeverity.Critical))
+            {
+                SubViewGameRadio.IsChecked = true;
+            }
         }
         catch (Exception ex)
         {
@@ -328,6 +355,66 @@ public partial class MultiplayerVerifyView : UserControl
         _state.NotifyStateChanged();
     }
 
+    private async void OnQuarantineOrphanPatchClick(object sender, RoutedEventArgs e)
+    {
+        List<string> paths = MultiplayerVerifyService.GetQuarantinableLocalPatchPakPaths(
+            _state.Settings,
+            _localSnapshot,
+            _comparison);
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        string fileLines = string.Join(
+            Environment.NewLine,
+            paths.Select(p => $"• {Path.GetFileName(p)} ({MultiplayerVerifyService.FormatBytes(new FileInfo(p).Length)})"));
+        string backupPreview = MultiplayerVerifyService.GetOrphanedPatchBackupRoot(_state.Settings);
+
+        MessageBoxResult confirm = MessageBox.Show(
+            Window.GetWindow(this),
+            Loc.F("Verify.Dialog.QuarantinePatchConfirmFormat", fileLines, backupPreview),
+            Loc.T("Verify.Dialog.QuarantinePatchTitle"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            _state.SetBusy(true, Loc.T("Verify.Busy.QuarantinePatchPaks"));
+            string backupFolder = await Task.Run(() =>
+                MultiplayerVerifyService.QuarantinePatchPaksToBackup(_state.Settings, paths));
+
+            _state.SetBusy(false);
+            _state.Log(Loc.F("Verify.Log.QuarantinedPatchPaks", paths.Count, backupFolder));
+            MessageBox.Show(
+                Window.GetWindow(this),
+                Loc.F("Verify.Dialog.QuarantinePatchDoneFormat", paths.Count, backupFolder),
+                Loc.T("Verify.Dialog.QuarantinePatchTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+
+            await RunFullModsScanAsync(includeGameFolderAudit: true);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                Window.GetWindow(this),
+                ex.Message,
+                Loc.T("Verify.Dialog.ErrorTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            _state.SetBusy(false);
+        }
+    }
+
     private void OnCopyReportClick(object sender, RoutedEventArgs e)
     {
         if (_localSnapshot is null)
@@ -345,7 +432,14 @@ public partial class MultiplayerVerifyView : UserControl
         int totalCrit = _localSnapshot?.GameFolderCriticalCount ?? 0;
         if (_comparison is not null)
         {
-            totalCrit += _comparison.HashMismatchCount + _comparison.OrderOrActiveMismatchCount + _comparison.LocalOnlyCount + _comparison.RemoteOnlyCount;
+            totalCrit += _comparison.HashMismatchCount +
+                         _comparison.OrderOrActiveMismatchCount +
+                         _comparison.LocalOnlyCount +
+                         _comparison.RemoteOnlyCount +
+                         _comparison.SystemChecks.Count(c =>
+                             !c.IsMatch &&
+                             c.Severity == VerifySeverity.Critical &&
+                             !string.Equals(c.Label, "Game Folder (GustavX Audit)", StringComparison.OrdinalIgnoreCase));
         }
 
         _state.LatestVerifyCriticalCount = totalCrit;
@@ -382,6 +476,7 @@ public partial class MultiplayerVerifyView : UserControl
             _allModRows = new();
             _allFindingRows = new();
             _allSystemRows = new();
+            UpdateOrphanPatchAlertBanner(null, null);
             ApplyFiltersAndSubView();
             return;
         }
@@ -453,7 +548,69 @@ public partial class MultiplayerVerifyView : UserControl
         _allFindingRows = snap.GameFolderFindings.Select(f => new FindingRowView { Finding = f }).ToList();
         _allSystemRows = cmp?.SystemChecks.Select(c => new SystemCheckRowView { Item = c }).ToList() ?? new();
 
+        UpdateOrphanPatchAlertBanner(snap, cmp);
         ApplyFiltersAndSubView();
+    }
+
+    private void UpdateOrphanPatchAlertBanner(VerificationSnapshot? snap, SnapshotComparisonReport? cmp)
+    {
+        if (snap is null)
+        {
+            OrphanPatchAlertBanner.Visibility = Visibility.Collapsed;
+            QuarantineOrphanPatchButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        List<string> localOrphanNames = snap.GameFolderFindings
+            .Where(f => string.Equals(f.Category, MultiplayerVerifyService.OrphanedPatchPakCategory, StringComparison.OrdinalIgnoreCase) &&
+                        f.Severity is VerifySeverity.Critical or VerifySeverity.Warning)
+            .Select(f => Path.GetFileName(f.RelativePath))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var detailParts = new List<string>();
+        if (cmp is not null)
+        {
+            if (cmp.LocalExtraPatchPaks.Count > 0)
+            {
+                detailParts.Add(Loc.F("Verify.Alert.OrphanPatchCompareLocalFormat", string.Join(", ", cmp.LocalExtraPatchPaks)));
+            }
+
+            if (cmp.RemoteExtraPatchPaks.Count > 0)
+            {
+                detailParts.Add(Loc.F(
+                    "Verify.Alert.OrphanPatchCompareRemoteFormat",
+                    cmp.RemoteSnapshot.MachineName,
+                    string.Join(", ", cmp.RemoteExtraPatchPaks)));
+            }
+
+            if (cmp.DifferentContentPatchPaks.Count > 0)
+            {
+                detailParts.Add(Loc.F("Verify.Alert.OrphanPatchCompareContentFormat", string.Join(", ", cmp.DifferentContentPatchPaks)));
+            }
+        }
+
+        if (localOrphanNames.Count > 0 && (cmp is null || cmp.LocalExtraPatchPaks.Count == 0))
+        {
+            detailParts.Add(Loc.F("Verify.Alert.OrphanPatchLocalDetailsFormat", string.Join(", ", localOrphanNames)));
+        }
+
+        if (detailParts.Count == 0)
+        {
+            OrphanPatchAlertBanner.Visibility = Visibility.Collapsed;
+            QuarantineOrphanPatchButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        OrphanPatchAlertTitle.Text = Loc.T("Verify.Alert.OrphanPatchTitle");
+        OrphanPatchAlertDetails.Text = string.Join("  ", detailParts);
+        OrphanPatchAlertBanner.Visibility = Visibility.Visible;
+
+        List<string> quarantinable = MultiplayerVerifyService.GetQuarantinableLocalPatchPakPaths(
+            _state.Settings,
+            snap,
+            cmp);
+        QuarantineOrphanPatchButton.Visibility = quarantinable.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void BuildModRows(VerificationSnapshot snap, SnapshotComparisonReport? cmp)

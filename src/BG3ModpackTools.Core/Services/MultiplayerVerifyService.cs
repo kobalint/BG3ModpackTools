@@ -23,6 +23,8 @@ public static partial class MultiplayerVerifyService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    public const string OrphanedPatchPakCategory = "OrphanedPatchPak";
+
     [GeneratedRegex(@"_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")]
     private static partial Regex UuidSuffixRegex();
 
@@ -34,6 +36,9 @@ public static partial class MultiplayerVerifyService
 
     [GeneratedRegex(@"^Patch\d+(_HotFix\d+)?\.pak$", RegexOptions.IgnoreCase)]
     private static partial Regex VanillaPatchPakRegex();
+
+    [GeneratedRegex(@"^Patch(?<patch>\d+)(?:_Hot[Ff]ix(?<hf>\d+))?", RegexOptions.IgnoreCase)]
+    private static partial Regex PatchPakNameRegex();
 
     private static readonly HashSet<string> VanillaDataPakExactNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -503,11 +508,13 @@ public static partial class MultiplayerVerifyService
         // Audit bin/ loaders, ScriptExtenderSettings.json & NativeMods
         AuditBinFolder(binFolder, seStatus, disableStoryMerge, findings);
 
-        // Sort findings cleanly: Critical -> Warning -> Info -> Ok
+        // Sort findings cleanly: Critical -> Warning -> Info -> Ok, with #1 priority checks (OrphanedPatchPak) first
         findings.Sort((a, b) =>
         {
             int sev = a.Severity.CompareTo(b.Severity);
-            return sev != 0 ? sev : string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase);
+            if (sev != 0) return sev;
+            int cat = GetFindingCategoryPriority(a.Category).CompareTo(GetFindingCategoryPriority(b.Category));
+            return cat != 0 ? cat : string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase);
         });
 
         int crit = findings.Count(f => f.Severity == VerifySeverity.Critical);
@@ -617,6 +624,8 @@ public static partial class MultiplayerVerifyService
                 ContentFingerprint = snapshot.GustavXPak.Sha256
             });
         }
+
+        AuditPatchPaks(dataRoot, snapshot, findings);
 
         foreach (string pakPath in dataPaks)
         {
@@ -1117,10 +1126,14 @@ public static partial class MultiplayerVerifyService
                 : "GustavX.pak differs between installations! Verify game files via Steam/GOG."
         });
 
-        // 3. Data\Patch*.pak list
+        // 3. Data\Patch*.pak list (#1 cause of GustavX version mismatch!)
         string localPatches = FormatPatchListSummary(local.PatchPaks);
         string remotePatches = FormatPatchListSummary(remote.PatchPaks);
-        bool patchesMatch = ArePatchListsMatching(local.PatchPaks, remote.PatchPaks);
+        (List<string> localExtraPatchPaks, List<string> remoteExtraPatchPaks, List<string> diffContentPatchPaks) =
+            AnalyzePatchDifferences(local.PatchPaks, remote.PatchPaks);
+        bool patchesMatch = localExtraPatchPaks.Count == 0 &&
+                            remoteExtraPatchPaks.Count == 0 &&
+                            diffContentPatchPaks.Count == 0;
         systemChecks.Add(new SystemComparisonItem
         {
             Label = "Data\\Patch*.pak Hotfixes",
@@ -1128,9 +1141,12 @@ public static partial class MultiplayerVerifyService
             RemoteValue = remotePatches,
             IsMatch = patchesMatch,
             Severity = patchesMatch ? VerifySeverity.Ok : VerifySeverity.Critical,
-            Notes = patchesMatch
-                ? "Matching hotfix archives in Data\\"
-                : "Different Patch/Hotfix PAKs in Data\\! One PC has extra or missing hotfix PAK(s) (common cause of GustavX mismatch)."
+            Notes = BuildPatchComparisonNote(
+                patchesMatch,
+                remote.MachineName,
+                localExtraPatchPaks,
+                remoteExtraPatchPaks,
+                diffContentPatchPaks)
         });
 
         // 4. modsettings.lsx Campaign Node
@@ -1242,13 +1258,26 @@ public static partial class MultiplayerVerifyService
                             local.GameFolderCriticalCount == 0 &&
                             remote.GameFolderCriticalCount == 0;
 
+        // Rank failing SystemChecks first with mismatched Data\Patch*.pak strictly #1
+        var orderedSystemChecks = systemChecks
+            .Select((item, idx) => (Item: item, OriginalIndex: idx))
+            .OrderBy(x => x.Item.IsMatch ? 1 : 0)
+            .ThenBy(x => !x.Item.IsMatch && string.Equals(x.Item.Label, "Data\\Patch*.pak Hotfixes", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(x => x.Item.IsMatch ? 0 : (int)x.Item.Severity)
+            .ThenBy(x => x.OriginalIndex)
+            .Select(x => x.Item)
+            .ToList();
+
         return new SnapshotComparisonReport
         {
             LocalSnapshot = local,
             RemoteSnapshot = remote,
             OverallMatch = overallMatch,
-            SystemChecks = systemChecks,
+            SystemChecks = orderedSystemChecks,
             ModDiffs = modDiffs,
+            LocalExtraPatchPaks = localExtraPatchPaks,
+            RemoteExtraPatchPaks = remoteExtraPatchPaks,
+            DifferentContentPatchPaks = diffContentPatchPaks,
             MatchedCount = matchedCount,
             HashMismatchCount = hashMismatch,
             OrderOrActiveMismatchCount = orderOrActive,
@@ -1534,6 +1563,43 @@ public static partial class MultiplayerVerifyService
         sb.AppendLine($"Mods Folder Fingerprint: {local.ModsFolderFingerprint} ({local.Mods.Count} PAKs)");
         sb.AppendLine($"Active Order Fingerprint: {local.ActiveLoadOrderFingerprint} ({local.ActiveModSettingsOrder.Count} active)");
 
+        List<GameFolderFinding> localOrphanPatches = local.GameFolderFindings
+            .Where(f => string.Equals(f.Category, OrphanedPatchPakCategory, StringComparison.OrdinalIgnoreCase) &&
+                        f.Severity is VerifySeverity.Critical or VerifySeverity.Warning)
+            .ToList();
+        bool hasPatchMismatch = comparison is not null &&
+            (comparison.LocalExtraPatchPaks.Count > 0 ||
+             comparison.RemoteExtraPatchPaks.Count > 0 ||
+             comparison.DifferentContentPatchPaks.Count > 0);
+        if (localOrphanPatches.Count > 0 || hasPatchMismatch)
+        {
+            sb.AppendLine();
+            sb.AppendLine("!!! #1 PRIORITY — ORPHANED / MISMATCHED Data\\Patch*.pak (PRIMARY GUSTAVX CAUSE) !!!");
+            sb.AppendLine("Note: Steam/GOG Verify & Repair does NOT delete extra/leftover Patch*.pak files.");
+            foreach (GameFolderFinding f in localOrphanPatches)
+            {
+                sb.AppendLine($"  [LOCAL {f.Severity}] {f.RelativePath}: {f.Title}");
+            }
+
+            if (comparison is not null)
+            {
+                if (comparison.LocalExtraPatchPaks.Count > 0)
+                {
+                    sb.AppendLine($"  [EXTRA ON THIS PC] {string.Join(", ", comparison.LocalExtraPatchPaks)}");
+                }
+
+                if (comparison.RemoteExtraPatchPaks.Count > 0)
+                {
+                    sb.AppendLine($"  [EXTRA ON PEER] {string.Join(", ", comparison.RemoteExtraPatchPaks)}");
+                }
+
+                if (comparison.DifferentContentPatchPaks.Count > 0)
+                {
+                    sb.AppendLine($"  [DIFF CONTENT] {string.Join(", ", comparison.DifferentContentPatchPaks)}");
+                }
+            }
+        }
+
         if (local.GameFolderScanned)
         {
             sb.AppendLine($"Game Folder (GustavX) Audit: {local.GameFolderCriticalCount} Critical, {local.GameFolderWarningCount} Warning");
@@ -1752,37 +1818,405 @@ public static partial class MultiplayerVerifyService
                 : $"{p.FileName} ({FormatBytes(p.FileSizeBytes)})"));
     }
 
-    private static bool ArePatchListsMatching(
+    private static int GetFindingCategoryPriority(string? category) => category switch
+    {
+        OrphanedPatchPakCategory => 0,
+        "NonVanillaDataPak" => 1,
+        "ModSettingsGustavX" => 2,
+        "BaseGameLooseOverride" => 3,
+        "DuplicateModUuid" => 4,
+        "InactiveOverridePak" => 5,
+        "ToolkitProjectInData" => 6,
+        _ => 10
+    };
+
+    /// <summary>
+    /// Detects orphaned, older-patch, or stale-timestamp Data\Patch*.pak hotfix archives that
+    /// Steam/GOG Verify &amp; Repair leaves behind and BG3 loads on top of GustavX.pak.
+    /// </summary>
+    private static void AuditPatchPaks(
+        string dataRoot,
+        VerificationSnapshot snapshot,
+        List<GameFolderFinding> findings)
+    {
+        if (snapshot.PatchPaks.Count == 0)
+        {
+            return;
+        }
+
+        var parsed = new List<(CorePakSnapshot Pak, int? PatchNum, int? HotfixNum)>(snapshot.PatchPaks.Count);
+        int maxPatchNum = 0;
+
+        foreach (CorePakSnapshot pak in snapshot.PatchPaks)
+        {
+            Match m = PatchPakNameRegex().Match(pak.FileName);
+            int? patchNum = m.Success && int.TryParse(m.Groups["patch"].Value, out int pn) ? pn : null;
+            int? hotfixNum = m.Success && m.Groups["hf"].Success && int.TryParse(m.Groups["hf"].Value, out int hn) ? hn : null;
+            if (patchNum.HasValue && patchNum.Value > maxPatchNum)
+            {
+                maxPatchNum = patchNum.Value;
+            }
+
+            parsed.Add((pak, patchNum, hotfixNum));
+        }
+
+        int effectivePatchFloor = maxPatchNum;
+        if (!string.IsNullOrWhiteSpace(snapshot.GustavXPak?.MetaVersionString))
+        {
+            string[] parts = snapshot.GustavXPak.MetaVersionString.Split('.');
+            if (parts.Length >= 2 &&
+                parts[0] == "4" &&
+                int.TryParse(parts[1], out int gustavPatchMinor) &&
+                gustavPatchMinor is >= 1 and <= 20)
+            {
+                effectivePatchFloor = Math.Max(effectivePatchFloor, gustavPatchMinor);
+            }
+        }
+
+        DateTime? gustavXTimeUtc = snapshot.GustavXPak is not null &&
+                                   snapshot.GustavXPak.LastWriteTimeUtc > DateTime.MinValue
+            ? snapshot.GustavXPak.LastWriteTimeUtc
+            : null;
+
+        var sortedHotfixByPatch = parsed
+            .Where(x => x.PatchNum.HasValue && x.HotfixNum.HasValue)
+            .GroupBy(x => x.PatchNum!.Value)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => x.HotfixNum!.Value).Distinct().OrderBy(v => v).ToList());
+
+        foreach ((CorePakSnapshot p, int? patchNum, int? hotfixNum) in parsed)
+        {
+            string fullPath = Path.Combine(dataRoot, p.FileName);
+            string relPath = $"Data\\{p.FileName}";
+            string sizeLabel = FormatBytes(p.FileSizeBytes);
+
+            bool isEmpty = p.FileSizeBytes <= 0;
+            bool isOlderMajorPatch = patchNum.HasValue && effectivePatchFloor > 0 && patchNum.Value < effectivePatchFloor;
+            bool isStaleTimestamp = gustavXTimeUtc.HasValue &&
+                                    p.LastWriteTimeUtc > DateTime.MinValue &&
+                                    (gustavXTimeUtc.Value - p.LastWriteTimeUtc) > TimeSpan.FromHours(48);
+
+            if (isEmpty || isOlderMajorPatch || isStaleTimestamp)
+            {
+                string reason = isEmpty
+                    ? "empty/corrupt 0-byte archive"
+                    : (isOlderMajorPatch
+                        ? $"Patch {patchNum} archive alongside Patch {effectivePatchFloor} (older major patch)"
+                        : $"timestamp {p.LastWriteTimeUtc:yyyy-MM-dd} is much older than GustavX.pak ({gustavXTimeUtc!.Value:yyyy-MM-dd})");
+
+                findings.Add(new GameFolderFinding
+                {
+                    Severity = VerifySeverity.Critical,
+                    Category = OrphanedPatchPakCategory,
+                    RelativePath = relPath,
+                    FullPath = fullPath,
+                    Title = $"#1 Priority — Likely orphaned Patch PAK: {p.FileName} ({sizeLabel})",
+                    Details = $"Detected {reason}. BG3 loads all Data\\Patch*.pak files over GustavX.pak, and Steam/GOG Verify & Repair does NOT delete leftover Patch*.pak files. Moving this file out of Data\\ to backup typically resolves GustavX version mismatches immediately.",
+                    FileCount = 1,
+                    TotalSizeBytes = p.FileSizeBytes,
+                    ContentFingerprint = p.Sha256
+                });
+                continue;
+            }
+
+            if (patchNum.HasValue &&
+                hotfixNum.HasValue &&
+                sortedHotfixByPatch.TryGetValue(patchNum.Value, out List<int>? hfs))
+            {
+                int idx = hfs.IndexOf(hotfixNum.Value);
+                if (idx >= 0 && idx + 1 < hfs.Count)
+                {
+                    int nextHf = hfs[idx + 1];
+                    if (nextHf - hotfixNum.Value >= 3)
+                    {
+                        findings.Add(new GameFolderFinding
+                        {
+                            Severity = VerifySeverity.Warning,
+                            Category = OrphanedPatchPakCategory,
+                            RelativePath = relPath,
+                            FullPath = fullPath,
+                            Title = $"#1 Priority — Suspicious hotfix gap in Data\\: {p.FileName} alongside HotFix{nextHf}",
+                            Details = $"Hotfix number gap ({hotfixNum.Value} vs {nextHf}) may indicate an orphaned hotfix archive left behind from an older update. Steam/GOG Verify & Repair does NOT remove extra Patch*.pak files — compare snapshots with your co-op partner or move it to backup if it is missing on their PC.",
+                            FileCount = 1,
+                            TotalSizeBytes = p.FileSizeBytes,
+                            ContentFingerprint = p.Sha256
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    private static (List<string> LocalExtra, List<string> RemoteExtra, List<string> DiffContent) AnalyzePatchDifferences(
         IReadOnlyList<CorePakSnapshot> local,
         IReadOnlyList<CorePakSnapshot> remote)
     {
-        if (local.Count != remote.Count)
-        {
-            return false;
-        }
+        var localByName = local
+            .GroupBy(p => p.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var remoteByName = remote
+            .GroupBy(p => p.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        var localOrdered = local.OrderBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
-        var remoteOrdered = remote.OrderBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
-        for (int i = 0; i < localOrdered.Count; i++)
+        List<string> localExtra = localByName.Keys
+            .Where(k => !remoteByName.ContainsKey(k))
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .Select(k => localByName[k].FileName)
+            .ToList();
+
+        List<string> remoteExtra = remoteByName.Keys
+            .Where(k => !localByName.ContainsKey(k))
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .Select(k => remoteByName[k].FileName)
+            .ToList();
+
+        var diffContent = new List<string>();
+        foreach (string key in localByName.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
         {
-            CorePakSnapshot a = localOrdered[i];
-            CorePakSnapshot b = remoteOrdered[i];
-            if (!string.Equals(a.FileName, b.FileName, StringComparison.OrdinalIgnoreCase) ||
-                a.FileSizeBytes != b.FileSizeBytes)
+            if (!remoteByName.TryGetValue(key, out CorePakSnapshot? b))
             {
-                return false;
+                continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(a.Sha256) &&
-                !string.IsNullOrWhiteSpace(b.Sha256) &&
-                !string.Equals(a.Sha256, b.Sha256, StringComparison.OrdinalIgnoreCase))
+            CorePakSnapshot a = localByName[key];
+            bool sizeDiff = a.FileSizeBytes != b.FileSizeBytes;
+            bool shaDiff = !string.IsNullOrWhiteSpace(a.Sha256) &&
+                           !string.IsNullOrWhiteSpace(b.Sha256) &&
+                           !string.Equals(a.Sha256, b.Sha256, StringComparison.OrdinalIgnoreCase);
+            if (sizeDiff || shaDiff)
             {
-                return false;
+                diffContent.Add(a.FileName);
             }
         }
 
-        return true;
+        return (localExtra, remoteExtra, diffContent);
     }
+
+    private static string BuildPatchComparisonNote(
+        bool patchesMatch,
+        string remoteMachineName,
+        IReadOnlyList<string> localExtra,
+        IReadOnlyList<string> remoteExtra,
+        IReadOnlyList<string> diffContent)
+    {
+        if (patchesMatch)
+        {
+            return "Matching hotfix archives in Data\\";
+        }
+
+        var parts = new List<string>();
+        if (localExtra.Count > 0)
+        {
+            parts.Add($"Extra on THIS PC: {string.Join(", ", localExtra)}");
+        }
+
+        if (remoteExtra.Count > 0)
+        {
+            parts.Add($"Extra on {remoteMachineName}: {string.Join(", ", remoteExtra)}");
+        }
+
+        if (diffContent.Count > 0)
+        {
+            parts.Add($"Different size/SHA-256: {string.Join(", ", diffContent)}");
+        }
+
+        return $"#1 CAUSE OF GUSTAVX MISMATCH! {string.Join(" | ", parts)}. Steam/GOG Verify & Repair does NOT remove orphaned Patch*.pak files — quarantine or move extra Patch*.pak files out of Data\\ and restart BG3.";
+    }
+
+    /// <summary>
+    /// Returns the base directory under which timestamped orphaned Data\Patch*.pak backups are stored.
+    /// </summary>
+    public static string GetOrphanedPatchBackupRoot(AppSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.VaultFolder))
+        {
+            return Path.Combine(settings.VaultFolder.Trim(), "OrphanedPatchBackups");
+        }
+
+        string gameRoot = GameLauncherService.ResolveGameFolder(settings);
+        string dataRoot = ResolveDataFolder(settings, gameRoot);
+        string fallbackParent = !string.IsNullOrWhiteSpace(dataRoot)
+            ? (Path.GetDirectoryName(dataRoot) ?? dataRoot)
+            : gameRoot;
+        return Path.Combine(fallbackParent, "OrphanedPatchBackups");
+    }
+
+    /// <summary>
+    /// Collects validated full paths of local Data\Patch*.pak files eligible for safe backup/quarantine
+    /// based on local audit findings and optional cross-PC comparison results.
+    /// </summary>
+    public static List<string> GetQuarantinableLocalPatchPakPaths(
+        AppSettings settings,
+        VerificationSnapshot? localSnapshot,
+        SnapshotComparisonReport? comparison = null)
+    {
+        string gameRoot = GameLauncherService.ResolveGameFolder(settings);
+        string dataRoot = ResolveDataFolder(settings, gameRoot);
+        if (string.IsNullOrWhiteSpace(dataRoot) || !Directory.Exists(dataRoot))
+        {
+            return new List<string>();
+        }
+
+        string normalizedDataRoot = Path.GetFullPath(dataRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        var candidateFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (localSnapshot is not null)
+        {
+            foreach (GameFolderFinding f in localSnapshot.GameFolderFindings)
+            {
+                if (string.Equals(f.Category, OrphanedPatchPakCategory, StringComparison.OrdinalIgnoreCase) &&
+                    f.Severity is VerifySeverity.Critical or VerifySeverity.Warning)
+                {
+                    string name = !string.IsNullOrWhiteSpace(f.FullPath)
+                        ? Path.GetFileName(f.FullPath)
+                        : Path.GetFileName(f.RelativePath);
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        candidateFileNames.Add(name);
+                    }
+                }
+            }
+        }
+
+        if (comparison is not null)
+        {
+            foreach (string extraName in comparison.LocalExtraPatchPaks)
+            {
+                if (!string.IsNullOrWhiteSpace(extraName))
+                {
+                    candidateFileNames.Add(Path.GetFileName(extraName));
+                }
+            }
+        }
+
+        var validatedPaths = new List<string>();
+        foreach (string name in candidateFileNames.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!IsStrictPatchPakFileName(name))
+            {
+                continue;
+            }
+
+            string candidatePath = Path.GetFullPath(Path.Combine(normalizedDataRoot, name));
+            string? parentDir = Path.GetDirectoryName(candidatePath)?
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            if (string.Equals(parentDir, normalizedDataRoot, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(candidatePath))
+            {
+                validatedPaths.Add(candidatePath);
+            }
+        }
+
+        return validatedPaths;
+    }
+
+    /// <summary>
+    /// Safely moves validated orphaned Data\Patch*.pak file(s) out of Data\ into a reversible timestamped backup folder.
+    /// Rejects running BG3 processes and any non-Patch file paths (never touches Gustav.pak or GustavX.pak).
+    /// </summary>
+    public static string QuarantinePatchPaksToBackup(
+        AppSettings settings,
+        IEnumerable<string> patchPakFullPaths)
+    {
+        GameProcessGuard.EnsureGameNotRunning("quarantining orphaned Data\\Patch*.pak files");
+
+        string gameRoot = GameLauncherService.ResolveGameFolder(settings);
+        string dataRoot = ResolveDataFolder(settings, gameRoot);
+        if (string.IsNullOrWhiteSpace(dataRoot) || !Directory.Exists(dataRoot))
+        {
+            throw new InvalidOperationException("BG3 Data folder is not configured or does not exist.");
+        }
+
+        string normalizedDataRoot = Path.GetFullPath(dataRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        var distinctValidated = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string rawPath in patchPakFullPaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                throw new InvalidOperationException("Empty file path passed to QuarantinePatchPaksToBackup.");
+            }
+
+            string fullPath = Path.GetFullPath(rawPath);
+            string fileName = Path.GetFileName(fullPath);
+            string? parentDir = Path.GetDirectoryName(fullPath)?
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            if (!string.Equals(parentDir, normalizedDataRoot, StringComparison.OrdinalIgnoreCase) ||
+                !IsStrictPatchPakFileName(fileName) ||
+                !File.Exists(fullPath))
+            {
+                throw new InvalidOperationException(
+                    $"Refusing to quarantine '{rawPath}': only existing top-level Data\\Patch*.pak files may be quarantined.");
+            }
+
+            if (seen.Add(fullPath))
+            {
+                distinctValidated.Add(fullPath);
+            }
+        }
+
+        if (distinctValidated.Count == 0)
+        {
+            throw new InvalidOperationException("No orphaned Data\\Patch*.pak files were supplied.");
+        }
+
+        string backupRoot = GetOrphanedPatchBackupRoot(settings);
+        string timestampedDir = Path.Combine(backupRoot, DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+        if (Directory.Exists(timestampedDir))
+        {
+            timestampedDir = Path.Combine(backupRoot, $"{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}"[..24]);
+        }
+
+        Directory.CreateDirectory(timestampedDir);
+
+        var restoreNotes = new StringBuilder();
+        restoreNotes.AppendLine($"BG3 Modpack Tools — Orphaned Data\\Patch*.pak Backup ({DateTime.Now:yyyy-MM-dd HH:mm:ss})");
+        restoreNotes.AppendLine($"Original Data Folder: {normalizedDataRoot}");
+        restoreNotes.AppendLine();
+        restoreNotes.AppendLine("Moved files (copy any file back into the Original Data Folder to restore):");
+
+        foreach (string srcPath in distinctValidated)
+        {
+            string fileName = Path.GetFileName(srcPath);
+            string destPath = Path.Combine(timestampedDir, fileName);
+            long srcLength = new FileInfo(srcPath).Length;
+
+            try
+            {
+                File.Move(srcPath, destPath);
+            }
+            catch (IOException)
+            {
+                // Fallback for cross-volume moves
+                File.Copy(srcPath, destPath, overwrite: false);
+                if (!File.Exists(destPath) || new FileInfo(destPath).Length != srcLength)
+                {
+                    throw new IOException($"Verified copy size mismatch while moving '{fileName}' to '{destPath}'.");
+                }
+
+                File.Delete(srcPath);
+            }
+
+            restoreNotes.AppendLine($"  - {fileName} ({srcLength:N0} bytes) <- {srcPath}");
+        }
+
+        File.WriteAllText(Path.Combine(timestampedDir, "README_RESTORE.txt"), restoreNotes.ToString(), Utf8NoBom);
+        return timestampedDir;
+    }
+
+    private static bool IsStrictPatchPakFileName(string? fileName) =>
+        !string.IsNullOrWhiteSpace(fileName) &&
+        fileName.StartsWith("Patch", StringComparison.OrdinalIgnoreCase) &&
+        fileName.EndsWith(".pak", StringComparison.OrdinalIgnoreCase) &&
+        VanillaPatchPakRegex().IsMatch(fileName);
 
     private static string FormatCampaignSummary(ModSettingsOrderRecord? camp)
     {
@@ -1836,7 +2270,7 @@ public static partial class MultiplayerVerifyService
         return string.Join(" | ", parts);
     }
 
-    private static string FormatBytes(long bytes)
+    public static string FormatBytes(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";
         double kb = bytes / 1024.0;

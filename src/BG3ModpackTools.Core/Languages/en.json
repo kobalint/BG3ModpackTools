@@ -783,6 +783,17 @@
     "Verify.Dialog.ErrorTitle": "Verification Error",
     "Verify.ModNote.ActiveAtFormat": "Active at position #{0} in modsettings.lsx",
     "Verify.ModNote.Inactive": "Inactive in Mods/ (not enabled in modsettings.lsx)",
-    "Verify.ModNote.DupUuid": "Duplicate Module UUID found in Mods/"
+    "Verify.ModNote.DupUuid": "Duplicate Module UUID found in Mods/",
+    "Verify.Alert.OrphanPatchTitle": "#1 Priority — Orphaned or Mismatched Data\\Patch*.pak Detected (Primary GustavX Mismatch Cause)",
+    "Verify.Alert.OrphanPatchLocalDetailsFormat": "Suspected orphaned/stale hotfix archive(s) in Data\\: {0}. BG3 loads every Patch*.pak in Data\\ over GustavX.pak, and Steam/GOG Verify & Repair does NOT delete extra Patch*.pak files. Moving them to backup usually fixes GustavX mismatches immediately.",
+    "Verify.Alert.OrphanPatchCompareLocalFormat": "Your PC has extra Patch*.pak file(s) missing on the other PC: {0}. Steam/GOG Verify & Repair does NOT remove orphaned Patch*.pak files — move them to backup and restart BG3.",
+    "Verify.Alert.OrphanPatchCompareRemoteFormat": "{0} has extra Patch*.pak file(s) missing on your PC: {1}. Have them check Verify & Repair and move/quarantine any leftover Patch*.pak in BG3\\Data\\.",
+    "Verify.Alert.OrphanPatchCompareContentFormat": "Data\\Patch*.pak size or SHA-256 differs between PCs: {0}. Verify game files or inspect the Data\\ folder on both PCs.",
+    "Verify.Btn.QuarantinePatchPaks": "Move Orphaned Patch*.pak to Backup...",
+    "Verify.Dialog.QuarantinePatchTitle": "Backup & Quarantine Orphaned Data\\Patch*.pak",
+    "Verify.Dialog.QuarantinePatchConfirmFormat": "Move these orphaned Data\\Patch*.pak file(s) out of BG3\\Data\\ into a reversible backup folder?\n\n{0}\n\nTarget backup folder:\n{1}\n\nNote: Steam/GOG Verify & Repair never deletes leftover Patch*.pak files. You can restore them anytime from the backup folder.",
+    "Verify.Dialog.QuarantinePatchDoneFormat": "Moved {0} file(s) out of BG3\\Data\\ into:\n{1}\n\nVerification will now re-run.",
+    "Verify.Busy.QuarantinePatchPaks": "Moving orphaned Data\\Patch*.pak file(s) to backup...",
+    "Verify.Log.QuarantinedPatchPaks": "Quarantined {0} orphaned Data\\Patch*.pak file(s) to {1}"
   }
 }

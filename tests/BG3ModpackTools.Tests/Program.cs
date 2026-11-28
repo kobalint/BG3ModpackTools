@@ -1,3 +1,4 @@
+using BG3ModpackTools.Core.Services;
 using BG3ModpackTools.Tests;
 
 if (args.Length >= 3 && string.Equals(args[0], "--verify-readonly", StringComparison.OrdinalIgnoreCase))
@@ -23,6 +24,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("AppUpdateTests", AppUpdateTests.RunAllAsync),
     ("LocalizationTests", () => { LocalizationTests.RunAll(); return Task.CompletedTask; })
 };
+
+// Isolate sandboxed unit test suites from any live Baldur's Gate 3 process on the developer's machine;
+// GameProcessGuardTests and Quarantine checks explicitly override this scope when asserting blocking behavior.
+using var testGuardScope = GameProcessGuard.OverrideForTests(Array.Empty<RunningGameProcess>);
 
 int failed = 0;
 foreach ((string name, Func<Task> run) in tests)
