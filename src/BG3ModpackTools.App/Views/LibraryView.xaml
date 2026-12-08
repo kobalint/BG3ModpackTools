@@ -106,7 +106,14 @@
                   IsReadOnly="True"
                   SelectionMode="Extended"
                   SelectionChanged="OnGridSelectionChanged"
+                  PreviewMouseRightButtonDown="OnLibraryGridPreviewMouseRightButtonDown"
                   MouseDoubleClick="OnInspectClick">
+            <DataGrid.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="{helpers:Loc Profiles.Menu.OpenExplorer}" Click="OnOpenModLocationClick" />
+                    <MenuItem Header="{helpers:Loc Library.Btn.InspectFiles}" Click="OnInspectClick" />
+                </ContextMenu>
+            </DataGrid.ContextMenu>
             <DataGrid.Columns>
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Library.Col.ModName" Binding="{Binding DisplayName}" Width="1.7*" MinWidth="155" />
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Library.Col.Type" Binding="{Binding KindLabel}" Width="85" />

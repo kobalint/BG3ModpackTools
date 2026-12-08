@@ -239,7 +239,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Order" Binding="{Binding OrderDisplay}" Width="74" />
+                    <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Order" Binding="{Binding OrderDisplay}" Width="74" MinWidth="60" />
                     <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Name" Binding="{Binding DisplayName}" Width="1.4*" MinWidth="140" />
                     <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.PakFile" Binding="{Binding PakFileDisplay}" Width="1.3*" MinWidth="130" />
                     <DataGridTextColumn helpers:LocHelper.HeaderKey="Verify.Col.Version" Binding="{Binding VersionDisplay}" Width="86" />

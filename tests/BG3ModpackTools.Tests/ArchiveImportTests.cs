@@ -792,6 +792,41 @@ internal static class ArchiveImportTests
         TestAssert.True(ModLibraryService.MoveProfileModsByDelta(profile, new[] { modA.Id }, -1), "MoveProfileModsByDelta shifts ModA up 1");
         TestAssert.Equal(modA.Id, profile.ModIds[1], "After MoveUp: ModA at index 1 ([ModB, ModA, ModC, loose])");
 
+        // Isolated MoveProfileModsToPosition verification (single & multi-select, up/down, no-op, clamping)
+        var posTestProfile = new ModProfile
+        {
+            Id = "pos_test",
+            Name = "PosTest",
+            ModIds = new List<string> { "m1", "m2", "m3", "m4", "m5" }
+        };
+        TestAssert.True(ModLibraryService.MoveProfileModsToPosition(posTestProfile, new[] { "m1" }, 4),
+            "MoveProfileModsToPosition moves single mod down (#1 -> #4)");
+        TestAssert.Equal("m2,m3,m4,m1,m5", string.Join(",", posTestProfile.ModIds),
+            "Order after #1 -> #4 should be [m2,m3,m4,m1,m5]");
+
+        TestAssert.True(ModLibraryService.MoveProfileModsToPosition(posTestProfile, new[] { "m1" }, 2),
+            "MoveProfileModsToPosition moves single mod up (#4 -> #2)");
+        TestAssert.Equal("m2,m1,m3,m4,m5", string.Join(",", posTestProfile.ModIds),
+            "Order after #4 -> #2 should be [m2,m1,m3,m4,m5]");
+
+        TestAssert.False(ModLibraryService.MoveProfileModsToPosition(posTestProfile, new[] { "m1" }, 2),
+            "MoveProfileModsToPosition returns false when already at target position");
+
+        TestAssert.True(ModLibraryService.MoveProfileModsToPosition(posTestProfile, new[] { "m2", "m1" }, 4),
+            "MoveProfileModsToPosition moves multi-select block (#1,#2 -> #4)");
+        TestAssert.Equal("m3,m4,m5,m2,m1", string.Join(",", posTestProfile.ModIds),
+            "Multi-select block moved to end cleanly preserving relative order");
+
+        TestAssert.True(ModLibraryService.MoveProfileModsToPosition(posTestProfile, new[] { "m2", "m1" }, 0),
+            "MoveProfileModsToPosition clamps target < 1 to start (#1)");
+        TestAssert.Equal("m2,m1,m3,m4,m5", string.Join(",", posTestProfile.ModIds),
+            "Clamped <1 block moved to start preserving relative order");
+
+        TestAssert.True(ModLibraryService.MoveProfileModsToPosition(posTestProfile, new[] { "m2" }, 999),
+            "MoveProfileModsToPosition clamps target > count to end");
+        TestAssert.Equal("m1,m3,m4,m5,m2", string.Join(",", posTestProfile.ModIds),
+            "Clamped >count moves mod to final slot");
+
         ModLibraryService.LoadOrderSyncResult syncAfterReorder = ModLibraryService.WriteProfileLoadOrderFiles(profile, sandbox.Settings, sandbox.Db);
         TestAssert.True(syncAfterReorder.JsonWritten && syncAfterReorder.LsxWritten, "WriteProfileLoadOrderFiles updates both JSON and LSX");
 

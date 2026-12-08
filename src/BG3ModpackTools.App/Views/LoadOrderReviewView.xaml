@@ -119,17 +119,19 @@
                   IsReadOnly="True"
                   SelectionMode="Extended"
                   SelectionChanged="OnAuditGridSelectionChanged"
+                  PreviewMouseRightButtonDown="OnAuditGridPreviewMouseRightButtonDown"
                   MouseDoubleClick="OnInspectSelectedClick">
             <DataGrid.ContextMenu>
                 <ContextMenu>
                     <MenuItem Header="{helpers:Loc Review.Menu.MoveSelectedToVault}" Click="OnMoveSelectedToVaultClick" />
                     <MenuItem Header="{helpers:Loc Review.Menu.RestoreSelected}" Click="OnRestoreSelectedFromVaultClick" />
                     <Separator />
+                    <MenuItem Header="{helpers:Loc Review.Menu.OpenExplorer}" Click="OnOpenSelectedInExplorerClick" />
                     <MenuItem Header="{helpers:Loc Review.Menu.InspectSelected}" Click="OnInspectSelectedClick" />
                 </ContextMenu>
             </DataGrid.ContextMenu>
             <DataGrid.Columns>
-                <DataGridTextColumn Header="#" Binding="{Binding OrderText}" Width="42" />
+                <DataGridTextColumn Header="#" Binding="{Binding OrderText}" Width="62" MinWidth="54" />
                 <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Review.Col.Status" Width="150">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>

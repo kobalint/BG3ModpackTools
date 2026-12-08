@@ -598,7 +598,7 @@ public static class ProfileSwitchService
                     targetProfile,
                     settings,
                     db,
-                    writeLinkedJson: false,
+                    writeLinkedJson: true,
                     writeModSettingsLsxIfActive: true);
                 if (sync.LsxWritten)
                 {

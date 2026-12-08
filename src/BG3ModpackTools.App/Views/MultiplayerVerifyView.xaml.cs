@@ -887,6 +887,11 @@ public partial class MultiplayerVerifyView : UserControl
 
     private void OnInspectSelectedClick(object sender, RoutedEventArgs e)
     {
+        if (!UiVisualHelper.IsDoubleClickOnDataGridRow(e))
+        {
+            return;
+        }
+
         string? pakPath = null;
         if (ModsGrid.Visibility == Visibility.Visible && ModsGrid.SelectedItem is ModRowView m)
         {
@@ -909,6 +914,11 @@ public partial class MultiplayerVerifyView : UserControl
 
     private void OnOpenSelectedInExplorerClick(object sender, RoutedEventArgs e)
     {
+        if (!UiVisualHelper.IsDoubleClickOnDataGridRow(e))
+        {
+            return;
+        }
+
         string? target = null;
         if (ModsGrid.Visibility == Visibility.Visible && ModsGrid.SelectedItem is ModRowView m)
         {

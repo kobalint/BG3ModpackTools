@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using BG3ModpackTools.App.Helpers;
 using BG3ModpackTools.App.Services;
@@ -512,8 +513,37 @@ public partial class LibraryView : UserControl
         }
     }
 
+    private void OnLibraryGridPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        UiVisualHelper.SelectRowOnRightClick(LibraryGrid, e);
+    }
+
+    private void OnOpenModLocationClick(object sender, RoutedEventArgs e)
+    {
+        if (LibraryGrid.SelectedItem is not LibraryRow row)
+        {
+            return;
+        }
+
+        if (!ModLibraryService.TryResolveModDiskPath(row.Mod, _state.Settings, out string? fullPath) ||
+            !UiVisualHelper.OpenPathInExplorer(fullPath))
+        {
+            MessageBox.Show(
+                Window.GetWindow(this),
+                Loc.F("Profiles.Menu.OpenExplorerMissingMsg", row.DisplayName),
+                Loc.T("Profiles.Menu.OpenExplorerMissingTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+    }
+
     private void OnInspectClick(object sender, RoutedEventArgs e)
     {
+        if (!UiVisualHelper.IsDoubleClickOnDataGridRow(e))
+        {
+            return;
+        }
+
         if (LibraryGrid.SelectedItem is not LibraryRow row)
         {
             return;

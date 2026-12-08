@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:helpers="clr-namespace:BG3ModpackTools.App.Helpers"
         Title="{helpers:Loc Dialog.ImportPack.Title}"
-        Style="{StaticResource AppWindowStyle}"
+        Style="{StaticResource DialogWindowStyle}"
         Width="860"
         Height="640"
         MinWidth="580"
@@ -51,9 +51,19 @@
         </Border>
 
         <!-- Items Grid -->
-        <DataGrid x:Name="ItemsGrid" Grid.Row="4" IsReadOnly="False">
+        <DataGrid x:Name="ItemsGrid" Grid.Row="4" IsReadOnly="True">
             <DataGrid.Columns>
-                <DataGridCheckBoxColumn helpers:LocHelper.HeaderKey="Dialog.ImportPack.Col.Import" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="65" />
+                <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Dialog.ImportPack.Col.Import" Width="65">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Cursor="Hand"
+                                      Focusable="False" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Dialog.ImportPack.Col.Name" Binding="{Binding DisplayName}" IsReadOnly="True" Width="1.6*" MinWidth="140" />
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Dialog.ImportPack.Col.Type" Binding="{Binding KindLabel}" IsReadOnly="True" Width="95" />
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Dialog.ImportPack.Col.Files" Binding="{Binding FileCount}" IsReadOnly="True" Width="60" />

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:helpers="clr-namespace:BG3ModpackTools.App.Helpers"
         Title="{helpers:Loc Dialog.SwitchPreview.Title}"
-        Style="{StaticResource AppWindowStyle}"
+        Style="{StaticResource DialogWindowStyle}"
         Width="860"
         Height="610"
         MinWidth="580"

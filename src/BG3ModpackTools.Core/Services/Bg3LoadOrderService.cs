@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Xml;
 using System.Xml.Linq;
 using BG3ModpackTools.Core.Lspk;
@@ -25,6 +27,11 @@ public sealed record CampaignModuleInfo(
     string? VersionString,
     string? Md5,
     string? PublishHandle);
+
+public sealed record Bg3MmOrderSyncOutcome(
+    bool LastExportedWritten,
+    bool Bg3MmLastOrderUpdated,
+    string? UpdatedLastOrderName);
 
 /// <summary>
 /// Reads and writes BG3ModManager load order JSON files and Baldur's Gate 3 modsettings.lsx files.
@@ -322,6 +329,103 @@ public static class Bg3LoadOrderService
         string tmp = lsxPath + ".tmp";
         File.WriteAllBytes(tmp, Utf8NoBom.GetBytes(formattedXml));
         File.Move(tmp, lsxPath, overwrite: true);
+    }
+
+    /// <summary>
+    /// Updates BG3ModManager's Orders\LastExported.json and Data\settings.json LastOrder pointer
+    /// so opening BG3ModManager reflects the active exported load order instead of a stale/empty preset.
+    /// Strictly best-effort: failures updating BG3MM state never block writing modsettings.lsx.
+    /// </summary>
+    public static Bg3MmOrderSyncOutcome SyncBg3ModManagerActiveOrder(
+        string? ordersFolder,
+        string? linkedJsonPath,
+        IEnumerable<ModEntry> activeOrderedMods,
+        bool skipIfBg3MmRunning = true)
+    {
+        if (string.IsNullOrWhiteSpace(ordersFolder) || !Directory.Exists(ordersFolder))
+        {
+            return new Bg3MmOrderSyncOutcome(false, false, null);
+        }
+
+        bool lastExportedWritten = false;
+        bool updatedLastOrder = false;
+        string? updatedName = null;
+
+        try
+        {
+            string fullOrdersDir = Path.GetFullPath(ordersFolder)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            var entries = new List<Bg3OrderEntry>();
+            var seenUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ModEntry mod in activeOrderedMods)
+            {
+                if (string.IsNullOrWhiteSpace(mod.Uuid))
+                {
+                    continue;
+                }
+
+                string uuid = mod.Uuid.Trim();
+                if (!Guid.TryParse(uuid, out _) ||
+                    !mod.HasMetaLsx ||
+                    mod.EffectiveOverrideKind == OverrideKind.StandaloneOverride ||
+                    IsBaseGameModule(uuid, mod.FolderName) ||
+                    !seenUuids.Add(uuid))
+                {
+                    continue;
+                }
+
+                entries.Add(new Bg3OrderEntry { Uuid = uuid, Name = mod.DisplayName });
+            }
+
+            string lastExportedPath = Path.Combine(fullOrdersDir, "LastExported.json");
+            SaveOrderJson(lastExportedPath, entries);
+            lastExportedWritten = true;
+
+            string? bg3mmRoot = Path.GetDirectoryName(fullOrdersDir);
+            if (!string.IsNullOrWhiteSpace(bg3mmRoot))
+            {
+                string bg3mmSettingsPath = Path.Combine(bg3mmRoot, "Data", "settings.json");
+                bool bg3mmRunning = skipIfBg3MmRunning && Process.GetProcessesByName("BG3ModManager").Length > 0;
+                if (File.Exists(bg3mmSettingsPath) && !bg3mmRunning)
+                {
+                    string desiredLastOrder = "Current";
+                    if (!string.IsNullOrWhiteSpace(linkedJsonPath) && File.Exists(linkedJsonPath))
+                    {
+                        string fullLinked = Path.GetFullPath(linkedJsonPath);
+                        string? linkedDir = Path.GetDirectoryName(fullLinked)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        string stem = Path.GetFileNameWithoutExtension(fullLinked);
+                        if (!string.IsNullOrWhiteSpace(stem) &&
+                            string.Equals(linkedDir, fullOrdersDir, StringComparison.OrdinalIgnoreCase))
+                        {
+                            desiredLastOrder = stem;
+                        }
+                    }
+
+                    string rawJson = File.ReadAllText(bg3mmSettingsPath);
+                    if (JsonNode.Parse(rawJson) is JsonObject rootObj)
+                    {
+                        rootObj["LastOrder"] = desiredLastOrder;
+                        string serialized = rootObj.ToJsonString(JsonOptions)
+                            .Replace("\r\n", "\n", StringComparison.Ordinal)
+                            .Replace("\n", "\r\n", StringComparison.Ordinal);
+
+                        string tmp = bg3mmSettingsPath + ".tmp";
+                        File.WriteAllBytes(tmp, Utf8NoBom.GetBytes(serialized));
+                        File.Move(tmp, bg3mmSettingsPath, overwrite: true);
+
+                        updatedLastOrder = true;
+                        updatedName = desiredLastOrder;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort BG3ModManager sync should never abort load-order updates.
+        }
+
+        return new Bg3MmOrderSyncOutcome(lastExportedWritten, updatedLastOrder, updatedName);
     }
 
     /// <summary>

@@ -247,6 +247,7 @@ public partial class ProfilesView : UserControl
         DeleteButton.IsEnabled = hasProfile;
         LinkJsonButton.IsEnabled = hasProfile;
         SyncJsonButton.IsEnabled = hasProfile && !string.IsNullOrWhiteSpace(profile?.LinkedOrderJsonPath);
+        ExportToGameButton.IsEnabled = hasProfile;
         ExportJsonButton.IsEnabled = hasProfile;
         ExportArchiveButton.IsEnabled = hasProfile;
         AddModsButton.IsEnabled = hasProfile;
@@ -711,7 +712,7 @@ public partial class ProfilesView : UserControl
         {
             Name = prompt.InputText,
             Description = src.Description,
-            LinkedOrderJsonPath = src.LinkedOrderJsonPath,
+            LinkedOrderJsonPath = null,
             ModIds = src.ModIds.ToList()
         };
         _state.Db.Profiles.Add(copy);
@@ -878,6 +879,103 @@ public partial class ProfilesView : UserControl
         finally
         {
             _state.SetBusy(false);
+        }
+    }
+
+    private void OnExportToGameClick(object sender, RoutedEventArgs e)
+    {
+        ModProfile? profile = GetSelectedProfile();
+        if (profile is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_state.Settings.ModSettingsLsxPath))
+        {
+            MessageBox.Show(
+                Window.GetWindow(this),
+                Loc.T("Profiles.ExportToGame.NoLsxPathMsg"),
+                Loc.T("Profiles.ExportToGame.ErrorTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        if (!_state.EnsureGameClosedBeforeFileOps(Window.GetWindow(this)))
+        {
+            return;
+        }
+
+        try
+        {
+            var modById = _state.Db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+            bool hasAnyOrderable = profile.ModIds.Any(id =>
+                modById.TryGetValue(id, out ModEntry? m) && !ModLibraryService.IsJsonCompanionMod(m));
+
+            bool allowEmpty = false;
+            if (!hasAnyOrderable)
+            {
+                if (MessageBox.Show(
+                        Window.GetWindow(this),
+                        Loc.T("Profiles.ExportToGame.ConfirmEmptyMsg"),
+                        Loc.T("Profiles.ExportToGame.ConfirmEmptyTitle"),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question) != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+
+                allowEmpty = true;
+            }
+
+            ModLibraryService.ExportOrderToGameResult res = ModLibraryService.ExportProfileOrderToGame(
+                profile,
+                _state.Settings,
+                _state.Db,
+                allowEmptyOrder: allowEmpty);
+
+            if (res.BlockedAllModsInactive)
+            {
+                MessageBox.Show(
+                    Window.GetWindow(this),
+                    Loc.F("Profiles.ExportToGame.AllInactiveMsgFormat", profile.Name, res.TotalOrderableCount),
+                    Loc.T("Profiles.ExportToGame.AllInactiveTitle"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            _state.SaveLibraryAndCache();
+            _state.Log(Loc.F("Profiles.ExportToGame.Log", profile.Name, res.ExportedLsxCount, res.SkippedInactiveCount));
+            LogSyncResult(res.Sync, null);
+            _state.NotifyStateChanged();
+
+            string msg = Loc.F("Profiles.ExportToGame.SuccessMsgFormat", profile.Name, res.ExportedLsxCount);
+            if (res.SkippedInactiveCount > 0)
+            {
+                msg += "\n" + Loc.F("Profiles.ExportToGame.SkippedInactiveNoteFormat", res.SkippedInactiveCount);
+            }
+
+            if (res.Sync is { Bg3MmLastOrderUpdated: true, Bg3MmLastOrderName: not null })
+            {
+                msg += "\n" + Loc.F("Profiles.ExportToGame.Bg3MmSyncedNoteFormat", res.Sync.Bg3MmLastOrderName);
+            }
+
+            MessageBox.Show(
+                Window.GetWindow(this),
+                msg,
+                Loc.T("Profiles.ExportToGame.SuccessTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                Window.GetWindow(this),
+                ex.Message,
+                Loc.T("Profiles.ExportToGame.ErrorTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
     }
 
@@ -1214,21 +1312,11 @@ public partial class ProfilesView : UserControl
             return;
         }
 
-        var modById = _state.Db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
         var removeSet = new HashSet<string>(selectedRows.Select(r => r.ModId), StringComparer.OrdinalIgnoreCase);
         bool isProfileActive = string.Equals(_state.Db.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase);
-        bool anyRemovedWasActive = selectedRows.Any(r => r.Mod?.Location == ModLocation.Active);
-        bool hasRemainingActiveOrderable = profile.ModIds.Any(id =>
-            !removeSet.Contains(id) &&
-            modById.TryGetValue(id, out ModEntry? m) &&
-            m.Location == ModLocation.Active &&
-            !ModLibraryService.IsJsonCompanionMod(m));
 
-        bool onlyActiveModsInJson = isProfileActive || anyRemovedWasActive || hasRemainingActiveOrderable;
-        bool forceWriteModSettingsLsx = isProfileActive ||
-                                        string.IsNullOrWhiteSpace(_state.Db.ActiveProfileId) ||
-                                        anyRemovedWasActive ||
-                                        hasRemainingActiveOrderable;
+        bool onlyActiveModsInJson = isProfileActive;
+        bool forceWriteModSettingsLsx = isProfileActive;
 
         if (!EnsureAllowedToModifyProfileLoadOrder(profile, forceWriteModSettingsLsx: forceWriteModSettingsLsx))
         {
@@ -1447,16 +1535,16 @@ public partial class ProfilesView : UserControl
             return;
         }
 
-        if (FindVisualParent<ButtonBase>(source) is not null ||
-            FindVisualParent<ComboBox>(source) is not null ||
-            FindVisualParent<ComboBoxItem>(source) is not null ||
-            FindVisualParent<ScrollBar>(source) is not null ||
-            FindVisualParent<DataGridColumnHeader>(source) is not null)
+        if (UiVisualHelper.FindVisualParent<ButtonBase>(source) is not null ||
+            UiVisualHelper.FindVisualParent<ComboBox>(source) is not null ||
+            UiVisualHelper.FindVisualParent<ComboBoxItem>(source) is not null ||
+            UiVisualHelper.FindVisualParent<ScrollBar>(source) is not null ||
+            UiVisualHelper.FindVisualParent<DataGridColumnHeader>(source) is not null)
         {
             return;
         }
 
-        DataGridRow? rowContainer = FindVisualParent<DataGridRow>(source);
+        DataGridRow? rowContainer = UiVisualHelper.FindVisualParent<DataGridRow>(source);
         if (rowContainer?.Item is not ProfileModRow clickedRow)
         {
             return;
@@ -1547,8 +1635,8 @@ public partial class ProfilesView : UserControl
         e.Effects = DragDropEffects.Move;
         e.Handled = true;
 
-        ScrollViewer? sv = FindVisualChild<ScrollViewer>(ProfileModsGrid);
-        DataGridColumnHeadersPresenter? header = FindVisualChild<DataGridColumnHeadersPresenter>(ProfileModsGrid);
+        ScrollViewer? sv = UiVisualHelper.FindVisualChild<ScrollViewer>(ProfileModsGrid);
+        DataGridColumnHeadersPresenter? header = UiVisualHelper.FindVisualChild<DataGridColumnHeadersPresenter>(ProfileModsGrid);
         double headerHeight = header?.ActualHeight ?? 28;
         Point posInGrid = e.GetPosition(ProfileModsGrid);
 
@@ -1654,7 +1742,7 @@ public partial class ProfilesView : UserControl
             return false;
         }
 
-        DataGridColumnHeadersPresenter? header = FindVisualChild<DataGridColumnHeadersPresenter>(ProfileModsGrid);
+        DataGridColumnHeadersPresenter? header = UiVisualHelper.FindVisualChild<DataGridColumnHeadersPresenter>(ProfileModsGrid);
         double headerBottom = header is not null
             ? header.TranslatePoint(new Point(0, header.ActualHeight), ProfileModsGridContainer).Y
             : 28;
@@ -1662,7 +1750,7 @@ public partial class ProfilesView : UserControl
 
         Point posInGrid = e.GetPosition(ProfileModsGrid);
         HitTestResult? hit = VisualTreeHelper.HitTest(ProfileModsGrid, posInGrid);
-        DataGridRow? hitRow = FindVisualParent<DataGridRow>(hit?.VisualHit);
+        DataGridRow? hitRow = UiVisualHelper.FindVisualParent<DataGridRow>(hit?.VisualHit);
 
         if (hitRow?.Item is ProfileModRow row)
         {
@@ -1702,42 +1790,188 @@ public partial class ProfilesView : UserControl
         DropIndicatorLine.Visibility = Visibility.Collapsed;
     }
 
-    private static T? FindVisualParent<T>(DependencyObject? current) where T : DependencyObject
+    private void OnProfileGridPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        while (current is not null)
-        {
-            if (current is T match)
-            {
-                return match;
-            }
-
-            current = current is Visual or System.Windows.Media.Media3D.Visual3D
-                ? VisualTreeHelper.GetParent(current)
-                : LogicalTreeHelper.GetParent(current);
-        }
-
-        return null;
+        UiVisualHelper.SelectRowOnRightClick(ProfileModsGrid, e);
     }
 
-    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    private List<ProfileModRow> GetOrderedSelectedProfileRows(ModProfile? profile)
     {
-        int count = VisualTreeHelper.GetChildrenCount(parent);
-        for (int i = 0; i < count; i++)
+        var selected = ProfileModsGrid.SelectedItems.OfType<ProfileModRow>().ToList();
+        if (selected.Count == 0 && ProfileModsGrid.SelectedItem is ProfileModRow singleRow)
         {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-            if (child is T match)
-            {
-                return match;
-            }
-
-            T? nested = FindVisualChild<T>(child);
-            if (nested is not null)
-            {
-                return nested;
-            }
+            selected.Add(singleRow);
         }
 
-        return null;
+        if (profile is null || selected.Count <= 1)
+        {
+            return selected;
+        }
+
+        var selectedIds = selected
+            .Select(r => r.ModId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (ProfileModsGrid.ItemsSource is List<ProfileModRow> allRows)
+        {
+            return allRows
+                .Where(r => selectedIds.Contains(r.ModId))
+                .ToList();
+        }
+
+        return selected.OrderBy(r => r.OrderNumber).ToList();
+    }
+
+    private void OnProfileContextMenuOpened(object sender, RoutedEventArgs e)
+    {
+        ModProfile? profile = GetSelectedProfile();
+        List<ProfileModRow> selectedRows = GetOrderedSelectedProfileRows(profile);
+        bool canMove = profile is not null && selectedRows.Count > 0 && profile.ModIds.Count > 1;
+
+        SendToPositionMenuItem.IsEnabled = canMove;
+        if (!canMove)
+        {
+            SendToPositionBox.Text = string.Empty;
+            SendToPositionBox.ToolTip = null;
+            return;
+        }
+
+        SendToPositionBox.Text = selectedRows[0].OrderNumber.ToString();
+        SendToPositionBox.ToolTip = Loc.F("Profiles.Menu.SendToPositionTooltipFormat", profile!.ModIds.Count);
+    }
+
+    private void OnSendToPositionPreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        e.Handled = e.Text.Any(c => !char.IsDigit(c));
+    }
+
+    private void OnSendToPositionPasting(object sender, DataObjectPastingEventArgs e)
+    {
+        if (!e.DataObject.GetDataPresent(DataFormats.Text))
+        {
+            e.CancelCommand();
+            return;
+        }
+
+        string text = (e.DataObject.GetData(DataFormats.Text) as string ?? string.Empty).Trim();
+        if (text.Length == 0 || text.Any(c => !char.IsDigit(c)))
+        {
+            e.CancelCommand();
+        }
+    }
+
+    private void OnSendToPositionMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!SendToPositionBox.IsKeyboardFocusWithin)
+        {
+            SendToPositionBox.Focus();
+            SendToPositionBox.SelectAll();
+            e.Handled = true;
+        }
+    }
+
+    private void OnSendToPositionGotFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        SendToPositionBox.SelectAll();
+    }
+
+    private void OnSendToPositionPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Return)
+        {
+            e.Handled = true;
+            ApplySendToPosition();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CloseProfileContextMenu();
+        }
+        else if (e.Key is Key.Space or Key.Up or Key.Down)
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void OnSendToPositionApplyClick(object sender, RoutedEventArgs e)
+    {
+        ApplySendToPosition();
+    }
+
+    private void CloseProfileContextMenu()
+    {
+        if (ProfileModsGrid.ContextMenu is { } menu)
+        {
+            menu.IsOpen = false;
+        }
+    }
+
+    private void ApplySendToPosition()
+    {
+        if (!int.TryParse(SendToPositionBox.Text.Trim(), out int targetPos))
+        {
+            SendToPositionBox.Focus();
+            SendToPositionBox.SelectAll();
+            return;
+        }
+
+        CloseProfileContextMenu();
+
+        ModProfile? profile = GetSelectedProfile();
+        if (profile is null)
+        {
+            return;
+        }
+
+        List<string> selectedIds = GetOrderedSelectedProfileRows(profile)
+            .Select(r => r.ModId)
+            .ToList();
+        if (selectedIds.Count == 0)
+        {
+            return;
+        }
+
+        var previewProfile = new ModProfile { Id = profile.Id, Name = profile.Name, ModIds = new List<string>(profile.ModIds) };
+        if (!ModLibraryService.MoveProfileModsToPosition(previewProfile, selectedIds, targetPos))
+        {
+            return;
+        }
+
+        if (!EnsureAllowedToModifyProfileLoadOrder(profile))
+        {
+            return;
+        }
+
+        if (!ModLibraryService.MoveProfileModsToPosition(profile, selectedIds, targetPos))
+        {
+            return;
+        }
+
+        int actualPos = profile.ModIds.FindIndex(id => string.Equals(id, selectedIds[0], StringComparison.OrdinalIgnoreCase)) + 1;
+        CommitProfileLoadOrderEdit(
+            profile,
+            restoredSelectionIds: selectedIds,
+            logMessage: Loc.F("Profiles.MoveToPosition.Log", selectedIds.Count, actualPos, profile.Name));
+    }
+
+    private void OnOpenModLocationClick(object sender, RoutedEventArgs e)
+    {
+        if (ProfileModsGrid.SelectedItem is not ProfileModRow row)
+        {
+            return;
+        }
+
+        if (row.Mod is null ||
+            !ModLibraryService.TryResolveModDiskPath(row.Mod, _state.Settings, out string? fullPath) ||
+            !UiVisualHelper.OpenPathInExplorer(fullPath))
+        {
+            MessageBox.Show(
+                Window.GetWindow(this),
+                Loc.F("Profiles.Menu.OpenExplorerMissingMsg", row.DisplayName),
+                Loc.T("Profiles.Menu.OpenExplorerMissingTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
     }
 
     private void OnRowVersionSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1834,6 +2068,11 @@ public partial class ProfilesView : UserControl
 
     private void OnInspectModClick(object sender, RoutedEventArgs e)
     {
+        if (!UiVisualHelper.IsDoubleClickOnDataGridRow(e))
+        {
+            return;
+        }
+
         if (ProfileModsGrid.SelectedItem is not ProfileModRow row || row.Mod is null)
         {
             return;
@@ -1903,6 +2142,7 @@ public partial class ProfilesView : UserControl
             string? syncError = null;
             if (profile is not null)
             {
+                bool isProfileActive = string.Equals(_state.Db.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase);
                 try
                 {
                     sync = ModLibraryService.WriteProfileLoadOrderFiles(
@@ -1910,9 +2150,9 @@ public partial class ProfilesView : UserControl
                         _state.Settings,
                         _state.Db,
                         writeLinkedJson: true,
-                        writeModSettingsLsxIfActive: true,
-                        onlyActiveModsInJson: true,
-                        forceWriteModSettingsLsx: true);
+                        writeModSettingsLsxIfActive: isProfileActive,
+                        onlyActiveModsInJson: isProfileActive,
+                        forceWriteModSettingsLsx: isProfileActive);
                 }
                 catch (Exception ex)
                 {

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:helpers="clr-namespace:BG3ModpackTools.App.Helpers"
         Title="{helpers:Loc Dialog.SelectMods.Title}"
-        Style="{StaticResource AppWindowStyle}"
+        Style="{StaticResource DialogWindowStyle}"
         Width="780"
         Height="560"
         MinWidth="540"
@@ -28,9 +28,19 @@
             <TextBox x:Name="SearchBox" TextChanged="OnSearchChanged" ToolTip="{helpers:Loc Dialog.SelectMods.SearchTooltip}" />
         </DockPanel>
 
-        <DataGrid x:Name="ModsGrid" Grid.Row="2" IsReadOnly="False">
+        <DataGrid x:Name="ModsGrid" Grid.Row="2" IsReadOnly="True">
             <DataGrid.Columns>
-                <DataGridCheckBoxColumn Header="" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="40" />
+                <DataGridTemplateColumn Header="" Width="44">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Cursor="Hand"
+                                      Focusable="False" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Dialog.SelectMods.Col.ModName" Binding="{Binding Name}" IsReadOnly="True" Width="2*" MinWidth="140" />
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Dialog.SelectMods.Col.Type" Binding="{Binding KindLabel}" IsReadOnly="True" Width="88" />
                 <DataGridTextColumn helpers:LocHelper.HeaderKey="Dialog.SelectMods.Col.Override" Binding="{Binding OverrideLabel}" IsReadOnly="True" Width="92" />

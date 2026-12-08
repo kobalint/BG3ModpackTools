@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:helpers="clr-namespace:BG3ModpackTools.App.Helpers"
         Title="{helpers:Loc Dialog.ModConfigs.Title}"
-        Style="{StaticResource AppWindowStyle}"
+        Style="{StaticResource DialogWindowStyle}"
         Width="780"
         Height="560"
         MinWidth="520"
@@ -30,11 +30,19 @@
         </WrapPanel>
 
         <Grid Grid.Row="2">
-            <DataGrid x:Name="ConfigsGrid" IsReadOnly="False">
+            <DataGrid x:Name="ConfigsGrid" IsReadOnly="True">
                 <DataGrid.Columns>
-                    <DataGridCheckBoxColumn helpers:LocHelper.HeaderKey="Dialog.ModConfigs.Col.Include"
-                                            Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
-                                            Width="72" />
+                    <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Dialog.ModConfigs.Col.Include" Width="72">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          Cursor="Hand"
+                                          Focusable="False" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                     <DataGridTextColumn helpers:LocHelper.HeaderKey="Dialog.ModConfigs.Col.Source"
                                         Binding="{Binding SourceLabel}"
                                         IsReadOnly="True"

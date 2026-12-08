@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using BG3ModpackTools.App.Helpers;
 using BG3ModpackTools.App.Services;
@@ -668,8 +669,49 @@ public partial class LoadOrderReviewView : UserControl
         }
     }
 
+    private void OnAuditGridPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        UiVisualHelper.SelectRowOnRightClick(AuditGrid, e);
+    }
+
+    private void OnOpenSelectedInExplorerClick(object sender, RoutedEventArgs e)
+    {
+        if (AuditGrid.SelectedItem is not ReviewRow row)
+        {
+            return;
+        }
+
+        string? targetPath = !string.IsNullOrWhiteSpace(row.Item.PakFullPath) && File.Exists(row.Item.PakFullPath)
+            ? row.Item.PakFullPath
+            : null;
+
+        if (targetPath is null && !string.IsNullOrWhiteSpace(row.Item.MatchedModId))
+        {
+            ModEntry? matched = _state.Db.Mods.FirstOrDefault(m => m.Id == row.Item.MatchedModId);
+            if (matched is not null)
+            {
+                ModLibraryService.TryResolveModDiskPath(matched, _state.Settings, out targetPath);
+            }
+        }
+
+        if (!UiVisualHelper.OpenPathInExplorer(targetPath))
+        {
+            MessageBox.Show(
+                Window.GetWindow(this),
+                Loc.F("Profiles.Menu.OpenExplorerMissingMsg", row.DisplayName),
+                Loc.T("Profiles.Menu.OpenExplorerMissingTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+    }
+
     private void OnInspectSelectedClick(object sender, RoutedEventArgs e)
     {
+        if (!UiVisualHelper.IsDoubleClickOnDataGridRow(e))
+        {
+            return;
+        }
+
         if (AuditGrid.SelectedItem is not ReviewRow row)
         {
             return;

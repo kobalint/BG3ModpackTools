@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using BG3ModpackTools.Core.Models;
 using BG3ModpackTools.Core.Services;
@@ -474,6 +475,140 @@ internal static class LoadOrderReviewTests
         string cleanedLsx = await File.ReadAllTextAsync(sandbox.Settings.ModSettingsLsxPath);
         TestAssert.False(cleanedJson.Contains(noIntroUuid, StringComparison.OrdinalIgnoreCase), "WriteProfileLoadOrderFiles must never write NoIntro into JSON");
         TestAssert.False(cleanedLsx.Contains(noIntroUuid, StringComparison.OrdinalIgnoreCase), "WriteProfileLoadOrderFiles must never write NoIntro into modsettings.lsx");
+
+        await TestBg3MmOrderSyncExportAndPathResolutionAsync();
+    }
+
+    private static async Task TestBg3MmOrderSyncExportAndPathResolutionAsync()
+    {
+        using var sandbox = new TempSandbox();
+        var cache = new PakMetadataCache();
+
+        // Point OrdersFolder inside a simulated portable BG3ModManager folder containing Data\settings.json
+        string bg3mmRoot = Path.Combine(sandbox.Root, "BG3ModManager_Portable");
+        string ordersDir = Path.Combine(bg3mmRoot, "Orders");
+        string bg3mmDataDir = Path.Combine(bg3mmRoot, "Data");
+        Directory.CreateDirectory(ordersDir);
+        Directory.CreateDirectory(bg3mmDataDir);
+        sandbox.Settings.OrdersFolder = ordersDir;
+
+        string bg3mmSettingsPath = Path.Combine(bg3mmDataDir, "settings.json");
+        await File.WriteAllTextAsync(bg3mmSettingsPath, """
+            {
+              "GameDataPath": "C:\\Games\\BG3\\Data",
+              "LastOrder": "StaleEmptyOrder"
+            }
+            """);
+
+        string uuidA = "11111111-1111-1111-1111-111111111111";
+        string uuidVault = "22222222-2222-2222-2222-222222222222";
+        string pakA = Path.Combine(sandbox.Settings.ModsFolder, "ModA.pak");
+        TestPakBuilder.CreatePakV18(pakA, new[]
+        {
+            ("Mods/ModA/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("ModA", uuidA, "ModA")), TestPakBuilder.PayloadCompression.None)
+        });
+
+        string stageVault = Path.Combine(sandbox.Root, "vault_stage");
+        Directory.CreateDirectory(stageVault);
+        TestPakBuilder.CreatePakV18(Path.Combine(stageVault, "ModVault.pak"), new[]
+        {
+            ("Mods/ModVault/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("ModVault", uuidVault, "ModVault")), TestPakBuilder.PayloadCompression.None)
+        });
+
+        await ModLibraryService.ScanAndAdoptActiveModsAsync(sandbox.Settings, sandbox.Db, cache);
+        await ModLibraryService.BulkImportFromBackupFolderAsync(stageVault, sandbox.Settings, sandbox.Db, cache, moveInsteadOfCopy: true);
+
+        ModEntry modA = sandbox.Db.Mods.Single(m => m.Uuid == uuidA);
+        ModEntry modVault = sandbox.Db.Mods.Single(m => m.Uuid == uuidVault);
+
+        string loosePath = Path.Combine(sandbox.Settings.DataFolder, "Generated", "CustomConfig", "sample.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(loosePath)!);
+        await File.WriteAllTextAsync(loosePath, "loose-data");
+        ModEntry looseMod = await ModLibraryService.RegisterExistingLooseFolderAsync(
+            Path.GetDirectoryName(loosePath)!,
+            TrackedFileTarget.DataFolder,
+            "SampleLoose",
+            sandbox.Settings,
+            sandbox.Db);
+
+        // 1. Export active profile with linked JSON inside Orders/ -> updates LSX, linked JSON, LastExported.json, and BG3MM LastOrder
+        string linkedJsonPath = Path.Combine(ordersDir, "MyCoopOrder.json");
+        var activeProf = new ModProfile
+        {
+            Name = "CoopProfile",
+            LinkedOrderJsonPath = linkedJsonPath,
+            ModIds = new List<string> { modA.Id }
+        };
+        sandbox.Db.Profiles.Add(activeProf);
+
+        var res1 = ModLibraryService.ExportProfileOrderToGame(
+            activeProf,
+            sandbox.Settings,
+            sandbox.Db,
+            allowEmptyOrder: false,
+            skipBg3MmSettingsIfRunning: false);
+
+        TestAssert.True(res1.Success && !res1.BlockedAllModsInactive, "ExportProfileOrderToGame succeeds for active profile");
+        TestAssert.Equal(1, res1.ExportedLsxCount, "modsettings.lsx wrote 1 active mod");
+        TestAssert.True(File.Exists(linkedJsonPath), "Linked JSON written");
+        TestAssert.True(File.Exists(Path.Combine(ordersDir, "LastExported.json")), "Orders\\LastExported.json updated");
+        Bg3LoadOrderFile lastExported = Bg3LoadOrderService.LoadOrderJson(Path.Combine(ordersDir, "LastExported.json"));
+        TestAssert.Equal(1, lastExported.Order.Count, "LastExported.json has 1 active mod");
+        TestAssert.EqualIgnoreCase(uuidA, lastExported.Order[0].Uuid, "LastExported.json matches ModA UUID");
+
+        JsonObject bg3mmAfter1 = JsonNode.Parse(await File.ReadAllTextAsync(bg3mmSettingsPath))!.AsObject();
+        TestAssert.Equal("MyCoopOrder", bg3mmAfter1["LastOrder"]?.GetValue<string>(), "BG3MM Data\\settings.json LastOrder updated to MyCoopOrder");
+        TestAssert.Equal("C:\\Games\\BG3\\Data", bg3mmAfter1["GameDataPath"]?.GetValue<string>(), "BG3MM GameDataPath preserved verbatim");
+
+        // 2. Export profile with NO linked JSON -> updates BG3MM LastOrder to Current
+        var unlinkedProf = new ModProfile { Name = "UnlinkedProfile", ModIds = new List<string> { modA.Id } };
+        sandbox.Db.Profiles.Add(unlinkedProf);
+        var res2 = ModLibraryService.ExportProfileOrderToGame(
+            unlinkedProf,
+            sandbox.Settings,
+            sandbox.Db,
+            allowEmptyOrder: false,
+            skipBg3MmSettingsIfRunning: false);
+        TestAssert.True(res2.Success, "Unlinked export succeeds");
+        JsonObject bg3mmAfter2 = JsonNode.Parse(await File.ReadAllTextAsync(bg3mmSettingsPath))!.AsObject();
+        TestAssert.Equal("Current", bg3mmAfter2["LastOrder"]?.GetValue<string>(), "Unlinked export points BG3MM LastOrder to Current");
+
+        // 3. Inactive profile with 100% Vaulted mods: ExportProfileOrderToGame blocks before wiping modsettings.lsx,
+        // and WriteProfileLoadOrderFiles preserves Vaulted + Active mods in its own linked JSON!
+        string inactiveJsonPath = Path.Combine(ordersDir, "VaultedProfile.json");
+        var vaultedOnlyProf = new ModProfile
+        {
+            Name = "VaultedOnly",
+            LinkedOrderJsonPath = inactiveJsonPath,
+            ModIds = new List<string> { modVault.Id }
+        };
+        sandbox.Db.Profiles.Add(vaultedOnlyProf);
+        var resBlocked = ModLibraryService.ExportProfileOrderToGame(
+            vaultedOnlyProf,
+            sandbox.Settings,
+            sandbox.Db,
+            allowEmptyOrder: false,
+            skipBg3MmSettingsIfRunning: false);
+        TestAssert.False(resBlocked.Success, "All-Vaulted export returns Success=false");
+        TestAssert.True(resBlocked.BlockedAllModsInactive, "All-Vaulted export flags BlockedAllModsInactive");
+        TestAssert.Equal(1, Bg3LoadOrderService.ReadModSettingsLsx(sandbox.Settings.ModSettingsLsxPath).Count, "Existing modsettings.lsx preserved when blocked");
+
+        var inactiveMixedProf = new ModProfile
+        {
+            Name = "InactiveMixed",
+            LinkedOrderJsonPath = inactiveJsonPath,
+            ModIds = new List<string> { modA.Id, modVault.Id }
+        };
+        sandbox.Db.Profiles.Add(inactiveMixedProf);
+        sandbox.Db.ActiveProfileId = unlinkedProf.Id;
+        ModLibraryService.WriteProfileLoadOrderFiles(inactiveMixedProf, sandbox.Settings, sandbox.Db);
+        Bg3LoadOrderFile mixedJson = Bg3LoadOrderService.LoadOrderJson(inactiveJsonPath);
+        TestAssert.Equal(2, mixedJson.Order.Count, "Inactive mixed profile preserves BOTH active and Vaulted mods in its JSON");
+
+        // 4. TryResolveModDiskPath resolves Active PAK, Vault PAK, and LooseData file
+        TestAssert.True(ModLibraryService.TryResolveModDiskPath(modA, sandbox.Settings, out string? pathA) && File.Exists(pathA), "Resolves Active PAK path");
+        TestAssert.True(ModLibraryService.TryResolveModDiskPath(modVault, sandbox.Settings, out string? pathVault) && File.Exists(pathVault), "Resolves Vault PAK path");
+        TestAssert.True(ModLibraryService.TryResolveModDiskPath(looseMod, sandbox.Settings, out string? pathLoose) && File.Exists(pathLoose), "Resolves LooseData file path");
     }
 
     private static string? GetLsxAttr(XElement moduleNode, string id)

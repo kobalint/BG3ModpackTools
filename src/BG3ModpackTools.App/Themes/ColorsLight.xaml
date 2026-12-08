@@ -27,6 +27,12 @@
     <SolidColorBrush x:Key="BrushBgComboHighlight" Color="#F2E4DC" />
     <SolidColorBrush x:Key="BrushBgComboSelected" Color="#F0D5D2" />
 
+    <SolidColorBrush x:Key="BrushBgDialog" Color="#FFFDFB" />
+    <SolidColorBrush x:Key="BrushBgPopup" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="BrushBgPopupHover" Color="#F3E2DC" />
+    <SolidColorBrush x:Key="BrushPopupBorder" Color="#B48D84" />
+    <SolidColorBrush x:Key="BrushPopupSeparator" Color="#E2D0C6" />
+
     <SolidColorBrush x:Key="BrushBgOverlay" Color="#D8F7F1EB" />
     <SolidColorBrush x:Key="BrushBgBusyOverlay" Color="#B82C1817" />
 
@@ -75,5 +81,12 @@
     <SolidColorBrush x:Key="BrushLaunchPressed" Color="#0E542F" />
     <SolidColorBrush x:Key="BrushLaunchBorder" Color="#0F5C33" />
     <SolidColorBrush x:Key="BrushLaunchForeground" Color="#F7FFF9" />
+
+    <SolidColorBrush x:Key="BrushScrollTrack" Color="#EFE6DE" />
+    <SolidColorBrush x:Key="BrushScrollThumb" Color="#C9B2A6" />
+    <SolidColorBrush x:Key="BrushScrollThumbHover" Color="#B29186" />
+    <SolidColorBrush x:Key="BrushScrollThumbDrag" Color="#A62119" />
+    <SolidColorBrush x:Key="BrushScrollArrow" Color="#7C5D60" />
+    <SolidColorBrush x:Key="BrushScrollArrowHover" Color="#2C1817" />
 
 </ResourceDictionary>

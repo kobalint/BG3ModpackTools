@@ -1832,7 +1832,18 @@ public static partial class ModLibraryService
         int JsonEntryCount,
         bool LsxWritten,
         string? LsxPath,
-        int LsxEntryCount);
+        int LsxEntryCount,
+        bool LastExportedWritten = false,
+        bool Bg3MmLastOrderUpdated = false,
+        string? Bg3MmLastOrderName = null);
+
+    public sealed record ExportOrderToGameResult(
+        bool Success,
+        bool BlockedAllModsInactive,
+        int TotalOrderableCount,
+        int ExportedLsxCount,
+        int SkippedInactiveCount,
+        LoadOrderSyncResult? Sync);
 
     public sealed record ProfileModVersionSwitchResult(
         bool Changed,
@@ -2152,6 +2163,54 @@ public static partial class ModLibraryService
     }
 
     /// <summary>
+    /// Moves one or more selected mods (preserving their relative order) to a 1-based position
+    /// in <paramref name="profile"/>'s load order, clamping out-of-range targets to valid bounds.
+    /// </summary>
+    public static bool MoveProfileModsToPosition(
+        ModProfile profile,
+        IReadOnlyList<string> modIdsToMove,
+        int targetOneBasedPosition)
+    {
+        if (modIdsToMove.Count == 0 || profile.ModIds.Count <= 1)
+        {
+            return false;
+        }
+
+        var moveSet = new HashSet<string>(modIdsToMove, StringComparer.OrdinalIgnoreCase);
+        var moving = new List<string>();
+        var remaining = new List<string>(profile.ModIds.Count);
+
+        foreach (string id in profile.ModIds)
+        {
+            if (moveSet.Contains(id))
+            {
+                moving.Add(id);
+            }
+            else
+            {
+                remaining.Add(id);
+            }
+        }
+
+        if (moving.Count == 0)
+        {
+            return false;
+        }
+
+        int insertIndex = Math.Clamp(targetOneBasedPosition - 1, 0, remaining.Count);
+        remaining.InsertRange(insertIndex, moving);
+
+        if (remaining.SequenceEqual(profile.ModIds, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        profile.ModIds = remaining;
+        profile.UpdatedAtUtc = DateTime.UtcNow;
+        return true;
+    }
+
+    /// <summary>
     /// Returns true if <paramref name="jsonPath"/> matches the currently active profile's linked BG3MM JSON path.
     /// </summary>
     public static bool IsPathMatchingActiveProfileJson(string? jsonPath, LibraryDatabase db)
@@ -2211,7 +2270,8 @@ public static partial class ModLibraryService
         bool writeLinkedJson = true,
         bool writeModSettingsLsxIfActive = true,
         bool? onlyActiveModsInJson = null,
-        bool forceWriteModSettingsLsx = false)
+        bool forceWriteModSettingsLsx = false,
+        bool skipBg3MmSettingsIfRunning = true)
     {
         if (WouldModifyActiveLoadOrder(
                 profile,
@@ -2250,7 +2310,11 @@ public static partial class ModLibraryService
             .Where(m => m.Location == ModLocation.Active)
             .ToList();
         bool isProfileActive = string.Equals(db.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase);
-        bool useActiveOnlyForJson = onlyActiveModsInJson ?? (isProfileActive || activeOrderableMods.Count > 0);
+        bool useActiveOnlyForJson = onlyActiveModsInJson ?? isProfileActive;
+        if (useActiveOnlyForJson && !isProfileActive && activeOrderableMods.Count == 0 && orderableMods.Count > 0)
+        {
+            useActiveOnlyForJson = false;
+        }
 
         bool jsonWritten = false;
         string? jsonPath = null;
@@ -2274,6 +2338,7 @@ public static partial class ModLibraryService
         bool lsxWritten = false;
         string? lsxPath = null;
         int lsxCount = 0;
+        var bg3MmSync = new Bg3MmOrderSyncOutcome(false, false, null);
 
         if (writeModSettingsLsxIfActive &&
             settings.SyncModSettingsLsxOnSwitch &&
@@ -2281,13 +2346,161 @@ public static partial class ModLibraryService
             (forceWriteModSettingsLsx || isProfileActive))
         {
             Bg3LoadOrderService.WriteModSettingsLsx(settings.ModSettingsLsxPath, activeOrderableMods);
+            bg3MmSync = Bg3LoadOrderService.SyncBg3ModManagerActiveOrder(
+                settings.OrdersFolder,
+                profile.LinkedOrderJsonPath,
+                activeOrderableMods,
+                skipBg3MmSettingsIfRunning);
 
             lsxWritten = true;
             lsxPath = settings.ModSettingsLsxPath;
             lsxCount = activeOrderableMods.Count;
         }
 
-        return new LoadOrderSyncResult(jsonWritten, jsonPath, jsonCount, lsxWritten, lsxPath, lsxCount);
+        return new LoadOrderSyncResult(
+            jsonWritten,
+            jsonPath,
+            jsonCount,
+            lsxWritten,
+            lsxPath,
+            lsxCount,
+            bg3MmSync.LastExportedWritten,
+            bg3MmSync.Bg3MmLastOrderUpdated,
+            bg3MmSync.UpdatedLastOrderName);
+    }
+
+    /// <summary>
+    /// Exports a profile's active load order directly to BG3's modsettings.lsx, linked BG3MM JSON,
+    /// Orders\LastExported.json, and BG3MM's LastOrder pointer (preserving Vault safety).
+    /// </summary>
+    public static ExportOrderToGameResult ExportProfileOrderToGame(
+        ModProfile profile,
+        AppSettings settings,
+        LibraryDatabase db,
+        bool allowEmptyOrder = false,
+        bool skipBg3MmSettingsIfRunning = true)
+    {
+        GameProcessGuard.EnsureGameNotRunning($"exporting load order for '{profile.Name}' to game");
+
+        if (string.IsNullOrWhiteSpace(settings.ModSettingsLsxPath))
+        {
+            throw new InvalidOperationException("modsettings.lsx path is not configured.");
+        }
+
+        ReconcileDiskState(settings, db);
+
+        var modById = db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        var seenUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var orderableMods = new List<ModEntry>();
+
+        foreach (string modId in profile.ModIds)
+        {
+            if (modById.TryGetValue(modId, out ModEntry? mod) &&
+                !IsJsonCompanionMod(mod) &&
+                seenUuids.Add(mod.Uuid!.Trim()))
+            {
+                orderableMods.Add(mod);
+            }
+        }
+
+        int activeCount = orderableMods.Count(m => m.Location == ModLocation.Active);
+        if (activeCount == 0 && orderableMods.Count > 0 && !allowEmptyOrder)
+        {
+            return new ExportOrderToGameResult(
+                Success: false,
+                BlockedAllModsInactive: true,
+                TotalOrderableCount: orderableMods.Count,
+                ExportedLsxCount: 0,
+                SkippedInactiveCount: orderableMods.Count,
+                Sync: null);
+        }
+
+        db.ActiveProfileId = profile.Id;
+        profile.UpdatedAtUtc = DateTime.UtcNow;
+
+        bool previousLsxSync = settings.SyncModSettingsLsxOnSwitch;
+        settings.SyncModSettingsLsxOnSwitch = true;
+        LoadOrderSyncResult sync;
+        try
+        {
+            sync = WriteProfileLoadOrderFiles(
+                profile,
+                settings,
+                db,
+                writeLinkedJson: true,
+                writeModSettingsLsxIfActive: true,
+                onlyActiveModsInJson: false,
+                forceWriteModSettingsLsx: true,
+                skipBg3MmSettingsIfRunning: skipBg3MmSettingsIfRunning);
+        }
+        finally
+        {
+            settings.SyncModSettingsLsxOnSwitch = previousLsxSync;
+        }
+
+        return new ExportOrderToGameResult(
+            Success: true,
+            BlockedAllModsInactive: false,
+            TotalOrderableCount: orderableMods.Count,
+            ExportedLsxCount: sync.LsxEntryCount,
+            SkippedInactiveCount: Math.Max(0, orderableMods.Count - activeCount),
+            Sync: sync);
+    }
+
+    /// <summary>
+    /// Resolves the actual file path on disk (Active or Vault, PAK or loose tracked file) for a mod entry.
+    /// </summary>
+    public static bool TryResolveModDiskPath(ModEntry mod, AppSettings settings, out string? fullPath)
+    {
+        if (!string.IsNullOrWhiteSpace(mod.PakFileName))
+        {
+            if (!string.IsNullOrWhiteSpace(settings.ModsFolder))
+            {
+                string activePak = GetActivePakPath(settings, mod);
+                if (File.Exists(activePak))
+                {
+                    fullPath = activePak;
+                    return true;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(settings.VaultFolder))
+            {
+                string vaultPak = GetVaultPakPath(settings.VaultFolder, mod);
+                if (File.Exists(vaultPak))
+                {
+                    fullPath = vaultPak;
+                    return true;
+                }
+            }
+        }
+
+        foreach (TrackedFileRecord tf in mod.TrackedFiles)
+        {
+            string activeRoot = tf.Target == TrackedFileTarget.DataFolder ? settings.DataFolder : settings.GameFolder;
+            if (!string.IsNullOrWhiteSpace(activeRoot))
+            {
+                string activeTracked = GetActiveTrackedFilePath(settings, tf);
+                if (File.Exists(activeTracked))
+                {
+                    fullPath = activeTracked;
+                    return true;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(settings.VaultFolder))
+            {
+                string vaultTracked = GetVaultTrackedFilePath(settings.VaultFolder, mod, tf);
+                if (File.Exists(vaultTracked))
+                {
+                    fullPath = vaultTracked;
+                    return true;
+                }
+            }
+        }
+
+        fullPath = null;
+        return false;
     }
 
     private static ModEntry ChooseProfileCandidate(Bg3OrderEntry entry, List<ModEntry> candidates)

@@ -116,6 +116,13 @@
                         <WrapPanel Margin="0,2,0,0">
                             <Button x:Name="LinkJsonButton" Content="{helpers:Loc Profiles.Btn.LinkJson}" Click="OnLinkJsonClick" Padding="10,4" Margin="0,0,6,6" />
                             <Button x:Name="SyncJsonButton" Content="{helpers:Loc Profiles.Btn.SyncJson}" Click="OnSyncJsonClick" Padding="10,4" Margin="0,0,6,6" />
+                            <Button x:Name="ExportToGameButton"
+                                    Content="{helpers:Loc Profiles.Btn.ExportToGame}"
+                                    Style="{StaticResource LaunchButton}"
+                                    Click="OnExportToGameClick"
+                                    Padding="10,4"
+                                    Margin="0,0,6,6"
+                                    ToolTip="{helpers:Loc Profiles.Btn.ExportToGameTooltip}" />
                             <Button x:Name="ExportJsonButton" Content="{helpers:Loc Profiles.Btn.ExportJson}" Click="OnExportJsonClick" Padding="10,4" Margin="0,0,6,6" />
                             <Button x:Name="ExportArchiveButton"
                                     Content="{helpers:Loc Profiles.Btn.ExportArchive}"
@@ -162,14 +169,55 @@
                           CanUserSortColumns="False"
                           MouseDoubleClick="OnInspectModClick"
                           PreviewMouseLeftButtonDown="OnProfileGridPreviewMouseLeftButtonDown"
+                          PreviewMouseRightButtonDown="OnProfileGridPreviewMouseRightButtonDown"
                           PreviewMouseLeftButtonUp="OnProfileGridPreviewMouseLeftButtonUp"
                           PreviewMouseMove="OnProfileGridPreviewMouseMove"
                           PreviewDragOver="OnProfileGridDragOver"
                           DragLeave="OnProfileGridDragLeave"
                           Drop="OnProfileGridDrop"
                           PreviewKeyDown="OnProfileGridPreviewKeyDown">
+                    <DataGrid.ContextMenu>
+                        <ContextMenu Opened="OnProfileContextMenuOpened">
+                            <MenuItem x:Name="SendToPositionMenuItem" Style="{StaticResource InlineControlMenuItem}">
+                                <MenuItem.Header>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{helpers:Loc Profiles.Menu.SendToPosition}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
+                                        <TextBox x:Name="SendToPositionBox"
+                                                 Width="56"
+                                                 MinHeight="24"
+                                                 Padding="4,2"
+                                                 MaxLength="5"
+                                                 HorizontalContentAlignment="Center"
+                                                 VerticalAlignment="Center"
+                                                 PreviewTextInput="OnSendToPositionPreviewTextInput"
+                                                 PreviewKeyDown="OnSendToPositionPreviewKeyDown"
+                                                 PreviewMouseLeftButtonDown="OnSendToPositionMouseDown"
+                                                 GotKeyboardFocus="OnSendToPositionGotFocus"
+                                                 DataObject.Pasting="OnSendToPositionPasting" />
+                                        <Button x:Name="SendToPositionApplyButton"
+                                                Content="↵"
+                                                Style="{StaticResource AccentButton}"
+                                                Padding="8,2"
+                                                MinWidth="28"
+                                                MinHeight="24"
+                                                Margin="6,0,0,0"
+                                                VerticalAlignment="Center"
+                                                Click="OnSendToPositionApplyClick"
+                                                ToolTip="{helpers:Loc Profiles.Menu.SendToPositionApplyTooltip}" />
+                                    </StackPanel>
+                                </MenuItem.Header>
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem Header="{helpers:Loc Profiles.Menu.OpenExplorer}" Click="OnOpenModLocationClick" />
+                            <MenuItem Header="{helpers:Loc Profiles.Menu.InspectMod}" Click="OnInspectModClick" />
+                            <Separator />
+                            <MenuItem Header="{helpers:Loc Profiles.Btn.RemoveMod}" Click="OnRemoveModClick" />
+                        </ContextMenu>
+                    </DataGrid.ContextMenu>
                     <DataGrid.Columns>
-                        <DataGridTemplateColumn Header="#" Width="56">
+                        <DataGridTemplateColumn Header="#" Width="76" MinWidth="66">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
