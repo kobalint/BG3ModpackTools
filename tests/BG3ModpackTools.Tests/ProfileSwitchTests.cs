@@ -11,6 +11,8 @@ internal static class ProfileSwitchTests
         await TestSharedZeroMoveAndUniqueTavSwapAndLooseDataPruningAsync();
         await TestOverridesAndDataOnlySwitchModeAsync();
         await TestModSettingsLsxSyncWithBackupAsync();
+        await TestInPlaceModVersionUpgradeReconcilesProfileAsync();
+        await TestMultiVersionProfileCoexistenceAndInlineSwitchAsync();
     }
 
     private static async Task TestSharedZeroMoveAndUniqueTavSwapAndLooseDataPruningAsync()
@@ -242,6 +244,241 @@ internal static class ProfileSwitchTests
         store.SaveSettings(upgraded);
         AppSettings reloadedExplicitOff = store.LoadSettings();
         TestAssert.False(reloadedExplicitOff.SyncModSettingsLsxOnSwitch, "Explicit user opt-out on SettingsSchemaVersion 2 is preserved across reload");
+    }
+
+    private static async Task TestInPlaceModVersionUpgradeReconcilesProfileAsync()
+    {
+        // Case 1: In-place overwrite in Mods/ (like Hemowalker 1.0.0.2 -> 1.0.0.6)
+        using var sandbox = new TempSandbox();
+        var cache = new PakMetadataCache();
+
+        string hemoUuid = "1ee9875e-4631-7b69-2d16-e17f08e76d30";
+        string otherUuid = "99999999-1111-2222-3333-444444444444";
+        string hemoPakPath = Path.Combine(sandbox.Settings.ModsFolder, "Hemowalker_1ee9875e.pak");
+        string otherPakPath = Path.Combine(sandbox.Settings.ModsFolder, "OtherMod.pak");
+
+        TestPakBuilder.CreatePakV18(hemoPakPath, new[]
+        {
+            ("Mods/Hemowalker/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Hemowalker", hemoUuid, "Hemowalker", "36028797018963970")), TestPakBuilder.PayloadCompression.None) // 1.0.0.2
+        });
+        TestPakBuilder.CreatePakV18(otherPakPath, new[]
+        {
+            ("Mods/OtherMod/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("OtherMod", otherUuid, "OtherMod")), TestPakBuilder.PayloadCompression.None)
+        });
+
+        await ModLibraryService.ScanAndAdoptActiveModsAsync(sandbox.Settings, sandbox.Db, cache);
+        ModEntry hemo1002 = sandbox.Db.Mods.Single(m => m.Uuid == hemoUuid);
+        ModEntry otherMod = sandbox.Db.Mods.Single(m => m.Uuid == otherUuid);
+
+        var targetProfile = new ModProfile
+        {
+            Name = "MyModding",
+            ModIds = new List<string> { hemo1002.Id }
+        };
+        var secondProfile = new ModProfile
+        {
+            Name = "CoopPack",
+            ModIds = new List<string> { hemo1002.Id, otherMod.Id }
+        };
+        sandbox.Db.Profiles.Add(targetProfile);
+        sandbox.Db.Profiles.Add(secondProfile);
+        sandbox.Db.ActiveProfileId = secondProfile.Id;
+
+        // Replace Hemowalker.pak on disk with v1.0.0.6 BEFORE running ScanAndAdoptActiveModsAsync
+        TestPakBuilder.CreatePakV18(hemoPakPath, new[]
+        {
+            ("Mods/Hemowalker/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Hemowalker", hemoUuid, "Hemowalker", "36028797018963974")), TestPakBuilder.PayloadCompression.None), // 1.0.0.6
+            ("Public/Hemowalker/extra.txt", "v6"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+
+        // Calling BuildSwitchPlanAsync directly must auto-adopt 1.0.0.6, repair MyModding, and succeed with 0 missing
+        SwitchPlan plan = await ProfileSwitchService.BuildSwitchPlanAsync(targetProfile, sandbox.Settings, sandbox.Db, cache);
+        TestAssert.True(plan.CanExecute, "Switch plan has no conflicts");
+        TestAssert.Equal(0, plan.MissingCount, "Hemowalker must not be marked Missing when 1.0.0.6 is active on disk");
+        TestAssert.Equal(1, plan.UpgradedMods.Count, "Plan reports 1 automatic profile mod upgrade");
+        TestAssert.Equal("1.0.0.2", plan.UpgradedMods[0].OldVersion, "OldVersion is 1.0.0.2");
+        TestAssert.Equal("1.0.0.6", plan.UpgradedMods[0].NewVersion, "NewVersion is 1.0.0.6");
+        TestAssert.Equal(SwitchActionType.StayInPlace, plan.Actions.Single(a => a.DisplayName == "Hemowalker").ActionType, "Upgraded Hemowalker stays in place");
+
+        SwitchExecutionResult execRes = await ProfileSwitchService.ExecuteSwitchPlanAsync(plan, sandbox.Settings, sandbox.Db, cache, sandbox.Store);
+        TestAssert.True(execRes.Success, "Switch succeeds cleanly with upgraded Hemowalker 1.0.0.6");
+
+        List<ModSettingsEntry> lsxAfter = Bg3LoadOrderService.ReadModSettingsLsx(sandbox.Settings.ModSettingsLsxPath);
+        TestAssert.Equal(1, lsxAfter.Count, "modsettings.lsx contains Hemowalker");
+        TestAssert.Equal("36028797018963974", lsxAfter[0].Version64, "modsettings.lsx uses upgraded 1.0.0.6 Version64");
+
+        // Now run ScanAndAdoptActiveModsAsync -> reconciles secondProfile (1.0.0.2 -> 1.0.0.6) and prunes obsolete Missing 1.0.0.2 entry
+        var startupUpgrades = new List<ProfileModUpgradeRecord>();
+        await ModLibraryService.ScanAndAdoptActiveModsAsync(sandbox.Settings, sandbox.Db, cache, upgradedProfileMods: startupUpgrades);
+        TestAssert.Equal(1, startupUpgrades.Count, "Scan reconciles remaining CoopPack profile to 1.0.0.6");
+        TestAssert.Equal("CoopPack", startupUpgrades[0].ProfileName, "Upgraded profile is CoopPack");
+        TestAssert.False(sandbox.Db.Mods.Any(m => m.Id == hemo1002.Id), "Superseded unreferenced Missing 1.0.0.2 entry pruned from library");
+        TestAssert.Equal(1, sandbox.Db.Mods.Count(m => m.Uuid == hemoUuid), "Exactly one Hemowalker entry (1.0.0.6) remains");
+
+        // Case 2: Multi-version coexistence — old 1.0.0.2 in Vault, newer 1.0.0.6 Active -> profile pinning Vault 1.0.0.2 keeps 1.0.0.2 pinned!
+        // Switching to that profile parks 1.0.0.6 in Vault and activates 1.0.0.2 cleanly.
+        using var vaultBox = new TempSandbox();
+        var vaultCache = new PakMetadataCache();
+        string stageOld = Path.Combine(vaultBox.Root, "old_stage");
+        Directory.CreateDirectory(stageOld);
+        TestPakBuilder.CreatePakV18(Path.Combine(stageOld, "Hemowalker.pak"), new[]
+        {
+            ("Mods/Hemowalker/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Hemowalker", hemoUuid, "Hemowalker", "36028797018963970")), TestPakBuilder.PayloadCompression.None)
+        });
+        await ModLibraryService.BulkImportFromBackupFolderAsync(stageOld, vaultBox.Settings, vaultBox.Db, vaultCache, moveInsteadOfCopy: true);
+        ModEntry oldInVault = vaultBox.Db.Mods.Single();
+        var profVaultRef = new ModProfile { Name = "VaultRefProfile", ModIds = new List<string> { oldInVault.Id } };
+        vaultBox.Db.Profiles.Add(profVaultRef);
+
+        // Place newer 1.0.0.6 active in Mods/
+        TestPakBuilder.CreatePakV18(Path.Combine(vaultBox.Settings.ModsFolder, "Hemowalker.pak"), new[]
+        {
+            ("Mods/Hemowalker/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Hemowalker", hemoUuid, "Hemowalker", "36028797018963974")), TestPakBuilder.PayloadCompression.None)
+        });
+        await ModLibraryService.ScanAndAdoptActiveModsAsync(vaultBox.Settings, vaultBox.Db, vaultCache);
+        TestAssert.Equal(oldInVault.Id, profVaultRef.ModIds.Single(), "Vault-pinned 1.0.0.2 remains pinned in VaultRefProfile");
+
+        SwitchPlan vaultPinnedPlan = await ProfileSwitchService.BuildSwitchPlanAsync(profVaultRef, vaultBox.Settings, vaultBox.Db, vaultCache);
+        TestAssert.Equal(0, vaultPinnedPlan.UpgradedMods.Count, "Profile intentionally pinning Vault 1.0.0.2 is NOT auto-upgraded");
+        TestAssert.Equal(SwitchActionType.ActivateFromVault, vaultPinnedPlan.Actions.Single(a => a.ModId == oldInVault.Id).ActionType, "Pinned 1.0.0.2 activates from Vault");
+        TestAssert.Equal(SwitchActionType.MoveToVault, vaultPinnedPlan.Actions.Single(a => a.ModId != oldInVault.Id).ActionType, "Active 1.0.0.6 moves safely to Vault");
+
+        SwitchExecutionResult vaultPinnedRes = await ProfileSwitchService.ExecuteSwitchPlanAsync(vaultPinnedPlan, vaultBox.Settings, vaultBox.Db, vaultCache, vaultBox.Store);
+        TestAssert.True(vaultPinnedRes.Success, "Switch to Vault-pinned older version succeeds cleanly");
+        AssertSingleCopyInvariant(vaultBox);
+
+        // Case 3: Intentional variant safety — "unique_tav" must NEVER be auto-replaced by "KAVT - KAZSTRA Virtual Tav" sharing UUID + PakFileName
+        using var variantBox = new TempSandbox();
+        var variantCache = new PakMetadataCache();
+        string utavUuid = "4cb0fd40-7212-4fe9-8733-9a8dbc6637ae";
+        string stageOrig = Path.Combine(variantBox.Root, "orig_utav");
+        Directory.CreateDirectory(stageOrig);
+        string origUtavStage = Path.Combine(stageOrig, "unique_tav.pak");
+        TestPakBuilder.CreatePakV18(origUtavStage, new[]
+        {
+            ("Mods/unique_tav/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("unique_tav", utavUuid, "unique_tav", "36028797018963968")), TestPakBuilder.PayloadCompression.None)
+        });
+        await ModLibraryService.BulkImportFromBackupFolderAsync(stageOrig, variantBox.Settings, variantBox.Db, variantCache, moveInsteadOfCopy: true);
+        ModEntry origEntry = variantBox.Db.Mods.Single();
+        // Simulate origEntry files deleted (Missing) while KAVT is active in Mods/
+        File.Delete(ModLibraryService.GetVaultPakPath(variantBox.Settings.VaultFolder, origEntry));
+
+        TestPakBuilder.CreatePakV18(Path.Combine(variantBox.Settings.ModsFolder, "unique_tav.pak"), new[]
+        {
+            ("Mods/unique_tav/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("KAVT - KAZSTRA Virtual Tav", utavUuid, "unique_tav", "36028797018963974")), TestPakBuilder.PayloadCompression.None)
+        });
+        var origProfile = new ModProfile { Name = "OrigUtavProfile", ModIds = new List<string> { origEntry.Id } };
+        variantBox.Db.Profiles.Add(origProfile);
+
+        SwitchPlan variantPlan = await ProfileSwitchService.BuildSwitchPlanAsync(origProfile, variantBox.Settings, variantBox.Db, variantCache);
+        TestAssert.Equal(0, variantPlan.UpgradedMods.Count, "Distinct variant KAVT must NEVER auto-replace unique_tav even when Missing");
+        TestAssert.Equal(1, variantPlan.MissingCount, "Missing unique_tav remains flagged as Missing rather than silently swapped to KAVT");
+    }
+
+    private static async Task TestMultiVersionProfileCoexistenceAndInlineSwitchAsync()
+    {
+        using var sandbox = new TempSandbox();
+        var cache = new PakMetadataCache();
+
+        string hemoUuid = "1ee9875e-4631-7b69-2d16-e17f08e76d30";
+        string otherUuid = "88888888-1111-2222-3333-444444444444";
+
+        // 1. Seed 1.0.0.2 in Vault (Profile A) and 1.0.0.6 + OtherMod Active (Profile B)
+        string stageV2 = Path.Combine(sandbox.Root, "stage_v2");
+        Directory.CreateDirectory(stageV2);
+        TestPakBuilder.CreatePakV18(Path.Combine(stageV2, "Hemowalker.pak"), new[]
+        {
+            ("Mods/Hemowalker/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Hemowalker", hemoUuid, "Hemowalker", "36028797018963970")), TestPakBuilder.PayloadCompression.None),
+            ("Public/Hemowalker/ver.txt", "v2"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+        await ModLibraryService.BulkImportFromBackupFolderAsync(stageV2, sandbox.Settings, sandbox.Db, cache, moveInsteadOfCopy: true);
+        ModEntry hemoV2 = sandbox.Db.Mods.Single(m => m.VersionString == "1.0.0.2");
+
+        TestPakBuilder.CreatePakV18(Path.Combine(sandbox.Settings.ModsFolder, "Hemowalker.pak"), new[]
+        {
+            ("Mods/Hemowalker/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Hemowalker", hemoUuid, "Hemowalker", "36028797018963974")), TestPakBuilder.PayloadCompression.None),
+            ("Public/Hemowalker/ver.txt", "v6"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+        TestPakBuilder.CreatePakV18(Path.Combine(sandbox.Settings.ModsFolder, "OtherMod.pak"), new[]
+        {
+            ("Mods/OtherMod/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("OtherMod", otherUuid, "OtherMod")), TestPakBuilder.PayloadCompression.None)
+        });
+        await ModLibraryService.ScanAndAdoptActiveModsAsync(sandbox.Settings, sandbox.Db, cache);
+        ModEntry hemoV6 = sandbox.Db.Mods.Single(m => m.VersionString == "1.0.0.6");
+        ModEntry otherMod = sandbox.Db.Mods.Single(m => m.Uuid == otherUuid);
+
+        var profA = new ModProfile
+        {
+            Name = "CoopOlder",
+            LinkedOrderJsonPath = Path.Combine(sandbox.Settings.OrdersFolder, "CoopOlder.json"),
+            ModIds = new List<string> { hemoV2.Id, otherMod.Id }
+        };
+        var profB = new ModProfile
+        {
+            Name = "SoloNewer",
+            LinkedOrderJsonPath = Path.Combine(sandbox.Settings.OrdersFolder, "SoloNewer.json"),
+            ModIds = new List<string> { hemoV6.Id, otherMod.Id }
+        };
+        sandbox.Db.Profiles.Add(profA);
+        sandbox.Db.Profiles.Add(profB);
+        sandbox.Db.ActiveProfileId = profB.Id;
+
+        List<ModEntry> available = ModLibraryService.GetAvailableVersionsForMod(hemoV2, sandbox.Db);
+        TestAssert.Equal(2, available.Count, "GetAvailableVersionsForMod returns both versions");
+        TestAssert.Equal("1.0.0.6", available[0].VersionString, "Newest version listed first");
+        TestAssert.Equal("1.0.0.2", available[1].VersionString, "Older Vault version listed second");
+
+        // 2. Inline switch on INACTIVE Profile A (1.0.0.2 -> 1.0.0.6) preserves order index and doesn't disturb Active disk state
+        var resInactive = ModLibraryService.SwitchProfileModVersion(profA, hemoV2.Id, hemoV6.Id, sandbox.Settings, sandbox.Db);
+        TestAssert.True(resInactive.Changed && !resInactive.SwappedOnDisk, "Inactive profile switched version metadata without disk swap");
+        TestAssert.Equal(hemoV6.Id, profA.ModIds[0], "Profile A replaced version at exact load-order index 0");
+        TestAssert.Equal(otherMod.Id, profA.ModIds[1], "Profile A kept OtherMod at index 1");
+        TestAssert.Equal(ModLocation.Vault, hemoV2.Location, "1.0.0.2 remains cleanly in Vault");
+        TestAssert.Equal(ModLocation.Active, hemoV6.Location, "1.0.0.6 remains Active");
+
+        // Switch Profile A back to 1.0.0.2
+        _ = ModLibraryService.SwitchProfileModVersion(profA, hemoV6.Id, hemoV2.Id, sandbox.Settings, sandbox.Db);
+        TestAssert.Equal(hemoV2.Id, profA.ModIds[0], "Profile A reverted back to 1.0.0.2 cleanly");
+
+        // 3. Inline switch on ACTIVE Profile B (1.0.0.6 -> 1.0.0.2) parks 1.0.0.6 in Vault, activates 1.0.0.2, updates modsettings.lsx
+        var resActive = ModLibraryService.SwitchProfileModVersion(profB, hemoV6.Id, hemoV2.Id, sandbox.Settings, sandbox.Db);
+        TestAssert.True(resActive.Changed && resActive.SwappedOnDisk, "Active profile swapped files via Vault");
+        TestAssert.Equal(ModLocation.Vault, hemoV6.Location, "Replaced 1.0.0.6 moved cleanly to Vault");
+        TestAssert.Equal(ModLocation.Active, hemoV2.Location, "Chosen 1.0.0.2 activated in Mods/");
+        List<ModSettingsEntry> lsx = Bg3LoadOrderService.ReadModSettingsLsx(sandbox.Settings.ModSettingsLsxPath);
+        TestAssert.Equal("36028797018963970", lsx.First(e => e.Uuid == hemoUuid).Version64, "modsettings.lsx updated to 1.0.0.2 Version64");
+        AssertSingleCopyInvariant(sandbox);
+
+        // 4. Import a 3rd version (1.0.0.7) active into Profile B via ArchiveImportService -> parks 1.0.0.2 into Vault (never deleted/Missing!)
+        string stageV7Pak = Path.Combine(sandbox.Root, "Hemowalker.pak");
+        TestPakBuilder.CreatePakV18(stageV7Pak, new[]
+        {
+            ("Mods/Hemowalker/meta.lsx", Encoding.UTF8.GetBytes(TestPakBuilder.BuildMetaLsx("Hemowalker", hemoUuid, "Hemowalker", "36028797018963975")), TestPakBuilder.PayloadCompression.None),
+            ("Public/Hemowalker/ver.txt", "v7"u8.ToArray(), TestPakBuilder.PayloadCompression.None)
+        });
+        ArchiveImportPlan importPlan = await ArchiveImportService.InspectDropAsync(stageV7Pak, sandbox.Settings, sandbox.Db);
+        try
+        {
+            ArchiveImportResult importRes = await ArchiveImportService.CommitImportAsync(
+                importPlan,
+                profB.Id,
+                installActiveNow: true,
+                sandbox.Settings,
+                sandbox.Db);
+            TestAssert.Equal(0, importRes.Errors.Count, "Importing 1.0.0.7 active succeeds");
+        }
+        finally
+        {
+            ArchiveImportService.CleanupStaging(importPlan);
+        }
+
+        ModEntry hemoV7 = sandbox.Db.Mods.Single(m => m.VersionString == "1.0.0.7");
+        TestAssert.Equal(ModLocation.Vault, hemoV2.Location, "Displaced 1.0.0.2 was parked safely in Vault (still usable by Profile A)");
+        TestAssert.Equal(ModLocation.Active, hemoV7.Location, "Newly imported 1.0.0.7 is Active");
+        TestAssert.Equal(hemoV2.Id, profA.ModIds[0], "Profile A still pins 1.0.0.2");
+        TestAssert.Equal(hemoV7.Id, profB.ModIds[0], "Profile B now pins 1.0.0.7 cleanly without duplicate-PAK conflict");
+        TestAssert.Equal(3, ModLibraryService.GetAvailableVersionsForMod(hemoV7, sandbox.Db).Count, "All 3 versions coexist cleanly");
+        AssertSingleCopyInvariant(sandbox);
     }
 
     private static void AssertSingleCopyInvariant(TempSandbox sandbox)

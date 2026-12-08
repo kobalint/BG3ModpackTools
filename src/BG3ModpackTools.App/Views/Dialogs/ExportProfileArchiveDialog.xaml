@@ -38,6 +38,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="{helpers:Loc Dialog.Export7z.RowPaks}" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,8,4" TextWrapping="Wrap" />
@@ -52,8 +53,11 @@
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="{helpers:Loc Dialog.Export7z.RowGenerated}" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,8,4" TextWrapping="Wrap" />
                             <TextBlock x:Name="LiveGeneratedSummaryText" Grid.Row="3" Grid.Column="1" FontWeight="SemiBold" Margin="0,0,0,4" />
 
-                            <TextBlock Grid.Row="4" Grid.Column="0" Text="{helpers:Loc Dialog.Export7z.RowBin}" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,8,0" TextWrapping="Wrap" />
-                            <TextBlock x:Name="LiveBinSummaryText" Grid.Row="4" Grid.Column="1" FontWeight="SemiBold" />
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="{helpers:Loc Dialog.Export7z.RowBin}" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,8,4" TextWrapping="Wrap" />
+                            <TextBlock x:Name="LiveBinSummaryText" Grid.Row="4" Grid.Column="1" FontWeight="SemiBold" Margin="0,0,0,4" />
+
+                            <TextBlock Grid.Row="5" Grid.Column="0" Text="{helpers:Loc Dialog.Export7z.RowModConfigs}" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,8,0" TextWrapping="Wrap" />
+                            <TextBlock x:Name="LiveModConfigsSummaryText" Grid.Row="5" Grid.Column="1" FontWeight="SemiBold" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -118,6 +122,18 @@
                     <CheckBox x:Name="IncludeBinCheck" Margin="0,0,0,6">
                         <TextBlock Text="{helpers:Loc Dialog.Export7z.IncludeBin}" TextWrapping="Wrap" />
                     </CheckBox>
+                    <DockPanel Margin="0,0,0,6">
+                        <Button x:Name="SelectModConfigsButton"
+                                DockPanel.Dock="Right"
+                                Content="{helpers:Loc Dialog.Export7z.BtnSelectModConfigs}"
+                                Click="OnSelectModConfigsClick"
+                                Padding="8,2"
+                                FontSize="11.5"
+                                Margin="8,0,0,0" />
+                        <CheckBox x:Name="IncludeModConfigsCheck">
+                            <TextBlock Text="{helpers:Loc Dialog.Export7z.IncludeModConfigs}" TextWrapping="Wrap" />
+                        </CheckBox>
+                    </DockPanel>
                     <CheckBox x:Name="IncludeOrderJsonCheck" IsChecked="True" Margin="0,0,0,6">
                         <TextBlock Text="{helpers:Loc Dialog.Export7z.IncludeJson}" TextWrapping="Wrap" />
                     </CheckBox>

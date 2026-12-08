@@ -204,7 +204,27 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn helpers:LocHelper.HeaderKey="Profiles.Col.Version" Binding="{Binding VersionText}" Width="78" />
+                        <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Profiles.Col.Version" Width="138" MinWidth="96">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Grid VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding VersionText}"
+                                                   Visibility="{Binding SingleVersionVisibility}"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <ComboBox Style="{StaticResource CompactComboBox}"
+                                                  ItemsSource="{Binding VersionOptions}"
+                                                  SelectedItem="{Binding SelectedVersionOption, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  Visibility="{Binding MultiVersionVisibility}"
+                                                  DisplayMemberPath="Label"
+                                                  ToolTip="{Binding VersionDropdownTooltip}"
+                                                  SelectionChanged="OnRowVersionSelectionChanged"
+                                                  FontSize="11.5"
+                                                  VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn helpers:LocHelper.HeaderKey="Profiles.Col.Size" Binding="{Binding SizeText}" Width="76" />
                         <DataGridTextColumn helpers:LocHelper.HeaderKey="Profiles.Col.Files" Binding="{Binding FileSummary}" Width="1.5*" MinWidth="115" />
                         <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Profiles.Col.Vault" Width="100">

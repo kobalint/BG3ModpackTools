@@ -57,6 +57,7 @@ public partial class ImportModpackDialog : Window
 
     public string ProfileName { get; private set; } = string.Empty;
     public bool InstallActiveNow { get; private set; }
+    public bool ApplyModConfigs { get; private set; } = true;
 
     public ImportModpackDialog(ModpackImportPlan plan, LibraryDatabase db)
     {
@@ -111,8 +112,20 @@ public partial class ImportModpackDialog : Window
         InstallActiveRadio.IsChecked = defaultActive;
         StoreVaultRadio.IsChecked = !defaultActive;
 
+        if (plan.ModConfigs.Count > 0)
+        {
+            long cfgBytes = plan.ModConfigs.Sum(c => c.FileSizeBytes);
+            ApplyModConfigsLabel.Text = Loc.F(
+                "Dialog.ImportPack.ApplyModConfigsFormat",
+                plan.ModConfigs.Count,
+                FormatHelper.FormatBytes(cfgBytes));
+            ApplyModConfigsCheck.Visibility = Visibility.Visible;
+            ApplyModConfigsCheck.IsChecked = true;
+        }
+
         ProfileName = plan.SuggestedProfileName;
         InstallActiveNow = defaultActive;
+        ApplyModConfigs = true;
         UpdateSelectionSummary();
     }
 
@@ -136,6 +149,7 @@ public partial class ImportModpackDialog : Window
         // Snapshot UI values on the UI thread before closing.
         ProfileName = name;
         InstallActiveNow = InstallActiveRadio.IsChecked == true;
+        ApplyModConfigs = ApplyModConfigsCheck.IsChecked == true;
         DialogResult = true;
     }
 }

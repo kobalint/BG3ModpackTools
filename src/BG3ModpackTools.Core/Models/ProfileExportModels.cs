@@ -11,6 +11,8 @@ public sealed class ProfileExportOptions
     public bool IncludeGeneratedFolder { get; set; } = true;
     public HashSet<string>? SelectedGeneratedGroupKeys { get; set; }
     public bool IncludeBinMods { get; set; } = true;
+    public bool IncludeModConfigs { get; set; }
+    public HashSet<string>? SelectedModConfigKeys { get; set; }
     public bool IncludeOrderJson { get; set; } = true;
     public bool IncludeManifestAndReadme { get; set; } = true;
     public int CompressionLevel { get; set; } = 1;
@@ -52,6 +54,9 @@ public sealed class ProfileExportPreview
     public int LiveBinModCount { get; set; }
     public int LiveBinFileCount { get; set; }
     public long LiveBinTotalBytes { get; set; }
+    public List<DiscoveredModConfigFile> ModConfigFiles { get; set; } = new();
+    public int LiveModConfigCount { get; set; }
+    public long LiveModConfigTotalBytes { get; set; }
     public int MissingModCount { get; set; }
     public int MissingFileCount { get; set; }
     public List<string> Warnings { get; set; } = new();
@@ -90,6 +95,8 @@ public sealed class ProfileExportManifest
     public int ExportedPakCount { get; set; }
     public int ExportedDataFileCount { get; set; }
     public int ExportedGameFileCount { get; set; }
+    public int ExportedModConfigCount { get; set; }
+    public List<string> ModConfigFiles { get; set; } = new();
     public List<ProfileExportedModRecord> Mods { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
 }
@@ -106,6 +113,7 @@ public sealed class ProfileExportResult
     public int ExportedPakCount { get; set; }
     public int ExportedDataFileCount { get; set; }
     public int ExportedGameFileCount { get; set; }
+    public int ExportedModConfigCount { get; set; }
     public bool IncludedOrderJson { get; set; }
     public List<string> MissingItems { get; set; } = new();
     public List<string> Warnings { get; set; } = new();

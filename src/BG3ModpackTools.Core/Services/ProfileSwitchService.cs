@@ -22,12 +22,7 @@ public static class ProfileSwitchService
             SwitchMode = settings.SwitchMode
         };
 
-        var modById = db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
-        var modByHash = db.Mods
-            .Where(m => !string.IsNullOrEmpty(m.ContentHash))
-            .ToDictionary(m => m.ContentHash, StringComparer.OrdinalIgnoreCase);
-
-        // Scan live Mods folder so untracked .pak files are detected accurately before planning.
+        // Scan live Mods folder so untracked .pak files and overwritten versions are detected accurately before planning.
         var liveActivePaks = new Dictionary<string, (PakInfo Info, string Sha256)>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(settings.ModsFolder) && Directory.Exists(settings.ModsFolder))
         {
@@ -46,6 +41,66 @@ public static class ProfileSwitchService
                 liveActivePaks[Path.GetFileName(pakPath)] = (info, sha256);
             }
         }
+
+        // Refresh locations against live Mods/ hashes, adopt untracked newer versions needed by targetProfile,
+        // and repair profile entries whose mod was replaced in-place by a newer version.
+        var liveActivePakHashes = liveActivePaks.ToDictionary(
+            kv => kv.Key,
+            kv => kv.Value.Sha256,
+            StringComparer.OrdinalIgnoreCase);
+        ModLibraryService.ReconcileDiskState(settings, db, liveActivePakHashes);
+
+        var modByHashPre = db.Mods
+            .Where(m => !string.IsNullOrEmpty(m.ContentHash))
+            .GroupBy(m => m.ContentHash, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var modByIdPre = db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        List<ModEntry> targetSupersededCandidates = targetProfile.ModIds
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(id => modByIdPre.TryGetValue(id, out ModEntry? m) ? m : null)
+            .Where(m => m is not null && !string.IsNullOrWhiteSpace(m.PakFileName) &&
+                        m.Location == ModLocation.Missing)
+            .Cast<ModEntry>()
+            .ToList();
+
+        if (targetSupersededCandidates.Count > 0)
+        {
+            foreach ((_, (PakInfo info, string sha256)) in liveActivePaks)
+            {
+                if (modByHashPre.ContainsKey(sha256))
+                {
+                    continue;
+                }
+
+                bool matchesNeededUpgrade = targetSupersededCandidates.Any(oldMod =>
+                    oldMod.Kind == ModKind.Pak &&
+                    oldMod.Location == ModLocation.Missing &&
+                    ModLibraryService.IsSameModIdentity(oldMod, info));
+
+                if (matchesNeededUpgrade)
+                {
+                    ModEntry adoptedNewer = ModLibraryService.CreatePakModEntry(info, sha256, db, ModLocation.Active);
+                    db.Mods.Add(adoptedNewer);
+                    modByHashPre[sha256] = adoptedNewer;
+                }
+            }
+        }
+
+        List<ProfileModUpgradeRecord> profileUpgrades = ModLibraryService.ReconcileUpdatedProfileMods(
+            settings,
+            db,
+            liveActivePakHashes,
+            singleProfileOnly: targetProfile);
+        plan.UpgradedMods = profileUpgrades;
+        var upgradeByNewModId = profileUpgrades
+            .GroupBy(u => u.NewModId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var modById = db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        var modByHash = db.Mods
+            .Where(m => !string.IsNullOrEmpty(m.ContentHash))
+            .GroupBy(m => m.ContentHash, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         // Resolve desired target mods.
         var targetMods = new List<ModEntry>();
@@ -168,6 +223,10 @@ public static class ProfileSwitchService
 
             if (isHybridOrPakActive)
             {
+                string stayReason = upgradeByNewModId.TryGetValue(mod.Id, out ProfileModUpgradeRecord? upgStay)
+                    ? $"Updated in profile ({upgStay.OldVersion ?? "?"} -> {upgStay.NewVersion ?? "?"}) — already active (no files moved)"
+                    : "Already active (shared mod — no files moved)";
+
                 plan.Actions.Add(new SwitchActionItem
                 {
                     ActionType = SwitchActionType.StayInPlace,
@@ -177,7 +236,7 @@ public static class ProfileSwitchService
                     TrackedFileCount = mod.TrackedFiles.Count,
                     SizeBytes = mod.TotalSizeBytes,
                     IsOverride = mod.EffectiveIsOverride,
-                    Reason = "Already active (shared mod — no files moved)"
+                    Reason = stayReason
                 });
                 continue;
             }
@@ -257,6 +316,11 @@ public static class ProfileSwitchService
                             ? $"Activate from Vault ({mod.TrackedFiles.Count} Data/Game files, backs up existing game file)"
                             : $"Activate from Vault ({mod.TrackedFiles.Count} Data/Game files)")
                         : "Activate from Vault";
+
+                    if (upgradeByNewModId.TryGetValue(mod.Id, out ProfileModUpgradeRecord? upgAct))
+                    {
+                        activateReason = $"Updated in profile ({upgAct.OldVersion ?? "?"} -> {upgAct.NewVersion ?? "?"}) — {activateReason}";
+                    }
 
                     plan.Actions.Add(new SwitchActionItem
                     {

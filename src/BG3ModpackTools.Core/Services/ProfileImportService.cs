@@ -262,6 +262,54 @@ public static class ProfileImportService
                 }
             }
 
+            // Collect staged mod configuration files under Configs/ before sweeping mods so they stay distinct.
+            foreach (string f in allFiles)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string rel = Path.GetRelativePath(effectiveRoot, f).Replace('\\', '/');
+                if (!rel.StartsWith("Configs/", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                consumedRels.Add(rel);
+                string configKey = rel["Configs/".Length..];
+                if (!configKey.StartsWith("ScriptExtender/", StringComparison.OrdinalIgnoreCase) &&
+                    !configKey.StartsWith("Game/", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                long len = new FileInfo(f).Length;
+                string sha = await HashService.ComputeFileSha256Async(f, cancellationToken);
+                bool existsLocally = false;
+                bool matchesDisk = false;
+                try
+                {
+                    string targetPath = ModConfigService.ResolveTargetFullPath(configKey, settings);
+                    if (File.Exists(targetPath))
+                    {
+                        existsLocally = true;
+                        string localSha = await HashService.ComputeFileSha256Async(targetPath, cancellationToken);
+                        matchesDisk = string.Equals(localSha, sha, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+                catch
+                {
+                }
+
+                plan.ModConfigs.Add(new ModpackImportConfigFile
+                {
+                    ConfigKey = configKey,
+                    DisplayName = configKey,
+                    StagingFullPath = f,
+                    FileSizeBytes = len,
+                    Sha256 = sha,
+                    ExistsLocally = existsLocally,
+                    MatchesExistingOnDisk = matchesDisk
+                });
+            }
+
             // Sweep any remaining unstaged PAK / Data / Game files (e.g. manifest-less .7z or manually added files)
             await SweepRemainingFilesAsync(effectiveRoot, allFiles, consumedRels, plan, settings, db, cancellationToken);
 
@@ -337,7 +385,15 @@ public static class ProfileImportService
                         }
                         else
                         {
-                            result.Warnings.Add($"Reused '{existing.DisplayName}' from Vault, but '{existing.PakFileName}' is already occupied in Mods/.");
+                            ModLibraryService.ParkActivePakOccupantToVault(activePak, expectedPakSha, settings, db);
+                            if (!File.Exists(activePak))
+                            {
+                                ModLibraryService.ActivateModFromVault(existing, settings);
+                            }
+                            else
+                            {
+                                result.Warnings.Add($"Reused '{existing.DisplayName}' from Vault, but '{existing.PakFileName}' is already occupied in Mods/.");
+                            }
                         }
                     }
                     else
@@ -363,14 +419,12 @@ public static class ProfileImportService
                 {
                     if (options.InstallActiveNow)
                     {
-                        string activeSha = HashService.ComputeFileSha256(dstPak);
-                        if (!string.Equals(activeSha, newMod.EffectivePakSha256, StringComparison.OrdinalIgnoreCase))
-                        {
-                            ModLibraryService.BackupFileToVault(dstPak, Path.Combine("Mods", newMod.PakFileName), settings);
-                        }
+                        ModLibraryService.ParkActivePakOccupantToVault(dstPak, newMod.EffectivePakSha256, settings, db);
                     }
-
-                    File.Delete(dstPak);
+                    else
+                    {
+                        File.Delete(dstPak);
+                    }
                 }
 
                 FileTransactionHelper.SafeMoveFile(item.PakStagingFullPath, dstPak);
@@ -451,6 +505,46 @@ public static class ProfileImportService
             catch (Exception ex)
             {
                 result.Warnings.Add($"Imported modpack '{profile.Name}', but failed syncing modsettings.lsx: {ex.Message}");
+            }
+        }
+
+        if (plan.ModConfigs.Count > 0)
+        {
+            if (options.ApplyModConfigs)
+            {
+                foreach (ModpackImportConfigFile cfgFile in plan.ModConfigs)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!File.Exists(cfgFile.StagingFullPath))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        string dstPath = ModConfigService.ResolveTargetFullPath(cfgFile.ConfigKey, settings);
+                        (bool written, string? backupPath) = ModConfigService.ApplyConfigFileWithBackup(
+                            cfgFile.StagingFullPath,
+                            dstPath,
+                            moveSource: true);
+                        if (written)
+                        {
+                            result.AppliedModConfigCount++;
+                            if (!string.IsNullOrWhiteSpace(backupPath))
+                            {
+                                result.BackedUpOriginalGameFiles.Add(cfgFile.ConfigKey);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        result.Warnings.Add($"Could not apply mod config '{cfgFile.ConfigKey}': {ex.Message}");
+                    }
+                }
+            }
+            else
+            {
+                result.SkippedModConfigCount = plan.ModConfigs.Count;
             }
         }
 

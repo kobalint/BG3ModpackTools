@@ -161,6 +161,12 @@ public static partial class ProfileExportService
         preview.LiveBinFileCount = liveBin.Sum(g => g.Files.Count);
         preview.LiveBinTotalBytes = liveBin.Sum(g => g.Files.Sum(f => f.Size));
 
+        List<DiscoveredModConfigFile> modConfigs = ModConfigService.DiscoverModConfigFiles(settings, seenGameRelPaths);
+        List<DiscoveredModConfigFile> defaultModConfigs = modConfigs.Where(c => c.IsSelectedByDefault).ToList();
+        preview.ModConfigFiles = modConfigs;
+        preview.LiveModConfigCount = defaultModConfigs.Count;
+        preview.LiveModConfigTotalBytes = defaultModConfigs.Sum(c => c.FileSizeBytes);
+
         return preview;
     }
 
@@ -404,6 +410,33 @@ public static partial class ProfileExportService
                 }
             }
 
+            var stagedConfigKeys = new List<string>();
+            if (options.IncludeModConfigs)
+            {
+                IEnumerable<string> excludedGame = options.IncludeBinMods
+                    ? stagedGameRelPaths.Keys
+                    : Enumerable.Empty<string>();
+                List<DiscoveredModConfigFile> modConfigs = ModConfigService.DiscoverModConfigFiles(settings, excludedGame);
+                List<DiscoveredModConfigFile> selectedConfigs = modConfigs
+                    .Where(c => options.SelectedModConfigKeys is not null
+                        ? options.SelectedModConfigKeys.Contains(c.ConfigKey)
+                        : c.IsSelectedByDefault)
+                    .ToList();
+
+                if (selectedConfigs.Count > 0)
+                {
+                    progress?.Report($"Staging {selectedConfigs.Count} mod config file(s)...");
+                    foreach (DiscoveredModConfigFile cfgFile in selectedConfigs)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        string dstCfg = FileTransactionHelper.ResolveContainedPath(Path.Combine(stagingDir, "Configs"), cfgFile.ConfigKey);
+                        FileTransactionHelper.StageReadOnlyFile(cfgFile.FullPath, dstCfg);
+                        stagedConfigKeys.Add(cfgFile.ConfigKey);
+                        result.ExportedModConfigCount++;
+                    }
+                }
+            }
+
             string safeProfileName = SanitizeFileName(profile.Name);
 
             if (options.IncludeOrderJson)
@@ -424,6 +457,8 @@ public static partial class ProfileExportService
                     ExportedPakCount = result.ExportedPakCount,
                     ExportedDataFileCount = result.ExportedDataFileCount,
                     ExportedGameFileCount = result.ExportedGameFileCount,
+                    ExportedModConfigCount = result.ExportedModConfigCount,
+                    ModConfigFiles = stagedConfigKeys,
                     Mods = manifestMods,
                     Warnings = result.Warnings.ToList()
                 };
@@ -458,7 +493,7 @@ public static partial class ProfileExportService
         }
     }
 
-    private static bool TryResolvePakSourcePath(ModEntry mod, AppSettings settings, out string? sourcePath)
+    internal static bool TryResolvePakSourcePath(ModEntry mod, AppSettings settings, out string? sourcePath)
     {
         if (!string.IsNullOrWhiteSpace(settings.ModsFolder) && !string.IsNullOrWhiteSpace(mod.PakFileName))
         {
@@ -484,7 +519,7 @@ public static partial class ProfileExportService
         return false;
     }
 
-    private static bool TryResolveTrackedSourcePath(
+    internal static bool TryResolveTrackedSourcePath(
         ModEntry mod,
         TrackedFileRecord tf,
         AppSettings settings,
@@ -619,7 +654,7 @@ public static partial class ProfileExportService
             .ToList();
     }
 
-    private static List<(string DisplayName, List<(string FullPath, string RelativePath, long Size)> Files)> DiscoverUntrackedBinModGroups(
+    internal static List<(string DisplayName, List<(string FullPath, string RelativePath, long Size)> Files)> DiscoverUntrackedBinModGroups(
         AppSettings settings,
         ICollection<string> alreadyTrackedGameRelPaths)
     {
@@ -861,11 +896,11 @@ public static partial class ProfileExportService
         var sb = new StringBuilder();
         sb.AppendLine($"BG3 Modpack Tools — Exported Profile: {profile.Name}");
         sb.AppendLine($"Exported (UTC): {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"Contents: {result.ExportedPakCount} PAK(s), {result.ExportedDataFileCount} Data file(s), {result.ExportedGameFileCount} Game/bin file(s)");
+        sb.AppendLine($"Contents: {result.ExportedPakCount} PAK(s), {result.ExportedDataFileCount} Data file(s), {result.ExportedGameFileCount} Game/bin file(s), {result.ExportedModConfigCount} Mod Config file(s)");
         sb.AppendLine();
         sb.AppendLine("Option A — Re-import using BG3 Modpack Tools:");
         sb.AppendLine("  1. Drag & drop this .7z archive onto the BG3 Modpack Tools window.");
-        sb.AppendLine("  2. Choose whether to activate immediately or import into a profile.");
+        sb.AppendLine("  2. Choose whether to activate immediately or import into a profile (and whether to replace local mod configs).");
         if (result.IncludedOrderJson)
         {
             sb.AppendLine($"  3. Import '{safeProfileName}.json' for exact load order sorting if desired.");
@@ -875,6 +910,11 @@ public static partial class ProfileExportService
         sb.AppendLine("  • Mods\\*.pak     -> %LOCALAPPDATA%\\Larian Studios\\Baldur's Gate 3\\Mods\\");
         sb.AppendLine("  • Data\\*         -> <BG3 Game Folder>\\Data\\");
         sb.AppendLine("  • Game\\*         -> <BG3 Game Folder>\\ (for example Game\\bin\\bink2w64.dll and Game\\bin\\NativeMods\\)");
+        if (result.ExportedModConfigCount > 0)
+        {
+            sb.AppendLine("  • Configs\\ScriptExtender\\* -> %LOCALAPPDATA%\\Larian Studios\\Baldur's Gate 3\\Script Extender\\");
+            sb.AppendLine("  • Configs\\Game\\*           -> <BG3 Game Folder>\\");
+        }
         if (result.IncludedOrderJson)
         {
             sb.AppendLine($"  • {safeProfileName}.json -> BG3ModManager Load Order JSON (File -> Import Order)");

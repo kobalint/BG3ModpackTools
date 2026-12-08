@@ -11,6 +11,7 @@ public sealed class ModProfile
     public string? LinkedOrderJsonPath { get; set; }
     public DateTime? LastSyncedFromJsonUtc { get; set; }
     public List<string> ModIds { get; set; } = new();
+    public ProfileSyncConfig? SyncConfig { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 }

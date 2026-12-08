@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BG3ModpackTools.Core.Lspk;
 using BG3ModpackTools.Core.Models;
 
@@ -7,8 +8,11 @@ namespace BG3ModpackTools.Core.Services;
 /// Manages the single-copy Mod Library, Vault storage, disk reconciliation, bulk backup imports,
 /// and profile creation/synchronization from BG3ModManager JSON load orders.
 /// </summary>
-public static class ModLibraryService
+public static partial class ModLibraryService
 {
+    [GeneratedRegex(@"\s+(?:v)?\d+(?:\.\d+){1,3}$", RegexOptions.IgnoreCase)]
+    private static partial Regex TrailingVersionRegex();
+
     private static readonly HashSet<string> EditableConfigExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".toml", ".ini", ".cfg", ".json", ".txt", ".xml"
@@ -98,9 +102,12 @@ public static class ModLibraryService
         LibraryDatabase db,
         PakMetadataCache cache,
         IProgress<string>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        List<ProfileModUpgradeRecord>? upgradedProfileMods = null)
     {
         int adopted = 0;
+        var liveActivePakHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         if (!string.IsNullOrWhiteSpace(settings.ModsFolder) && Directory.Exists(settings.ModsFolder))
         {
             string[] pakFiles = Directory.GetFiles(settings.ModsFolder, "*.pak", SearchOption.TopDirectoryOnly)
@@ -134,6 +141,8 @@ public static class ModLibraryService
                     computeHash: true,
                     cancellationToken);
 
+                liveActivePakHashes[Path.GetFileName(pakPath)] = sha256;
+
                 if (byPakHash.TryGetValue(sha256, out ModEntry? existing))
                 {
                     RefreshPakMetadata(existing, info);
@@ -152,19 +161,56 @@ public static class ModLibraryService
             }
         }
 
-        int updated = ReconcileDiskState(settings, db);
+        int updated = ReconcileDiskState(settings, db, liveActivePakHashes);
+        List<ProfileModUpgradeRecord> upgrades = ReconcileUpdatedProfileMods(settings, db, liveActivePakHashes);
+        if (upgrades.Count > 0)
+        {
+            upgradedProfileMods?.AddRange(upgrades);
+            updated += upgrades.Count;
+            ReconcileActiveProfileId(settings, db);
+        }
+
         return (adopted, updated);
     }
 
     /// <summary>
     /// Checks whether every ModEntry's payload currently resides in Active folders, Vault, Partial, or Missing.
     /// </summary>
-    public static int ReconcileDiskState(AppSettings settings, LibraryDatabase db)
+    public static int ReconcileDiskState(
+        AppSettings settings,
+        LibraryDatabase db,
+        IReadOnlyDictionary<string, string>? liveActivePakHashes = null)
     {
+        IReadOnlyDictionary<string, string>? effectiveActiveHashes = liveActivePakHashes;
+        if (effectiveActiveHashes is null && !string.IsNullOrWhiteSpace(settings.ModsFolder) && Directory.Exists(settings.ModsFolder))
+        {
+            var collidingHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (IGrouping<string, ModEntry> grp in db.Mods
+                         .Where(m => !string.IsNullOrWhiteSpace(m.PakFileName))
+                         .GroupBy(m => Path.GetFileName(m.PakFileName!), StringComparer.OrdinalIgnoreCase))
+            {
+                if (grp.Count() < 2)
+                {
+                    continue;
+                }
+
+                string activePath = Path.Combine(settings.ModsFolder, grp.Key);
+                if (File.Exists(activePath))
+                {
+                    collidingHashes[grp.Key] = HashService.ComputeFileSha256(activePath);
+                }
+            }
+
+            if (collidingHashes.Count > 0)
+            {
+                effectiveActiveHashes = collidingHashes;
+            }
+        }
+
         int changed = 0;
         foreach (ModEntry mod in db.Mods)
         {
-            ModLocation computed = EvaluateModLocation(settings, mod);
+            ModLocation computed = EvaluateModLocation(settings, mod, effectiveActiveHashes);
             if (mod.Location != computed)
             {
                 mod.Location = computed;
@@ -176,7 +222,10 @@ public static class ModLibraryService
         return changed;
     }
 
-    public static ModLocation EvaluateModLocation(AppSettings settings, ModEntry mod)
+    public static ModLocation EvaluateModLocation(
+        AppSettings settings,
+        ModEntry mod,
+        IReadOnlyDictionary<string, string>? liveActivePakHashes = null)
     {
         int expectedParts = 0;
         int activeParts = 0;
@@ -191,7 +240,19 @@ public static class ModLibraryService
             }
             else if (!string.IsNullOrWhiteSpace(settings.ModsFolder) && File.Exists(GetActivePakPath(settings, mod)))
             {
-                activeParts++;
+                string fileName = Path.GetFileName(mod.PakFileName);
+                if (liveActivePakHashes is null || !liveActivePakHashes.TryGetValue(fileName, out string? diskSha))
+                {
+                    if (liveActivePakHashes is null)
+                    {
+                        activeParts++;
+                    }
+                }
+                else if (string.IsNullOrEmpty(mod.EffectivePakSha256) ||
+                         string.Equals(diskSha, mod.EffectivePakSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    activeParts++;
+                }
             }
         }
 
@@ -240,6 +301,181 @@ public static class ModLibraryService
         }
 
         return ModLocation.Partial;
+    }
+
+    internal static ulong ParseVersion64OrZero(string? version64)
+        => !string.IsNullOrWhiteSpace(version64) && ulong.TryParse(version64.Trim(), out ulong v) ? v : 0UL;
+
+    internal static bool IsSameModIdentity(ModEntry a, ModEntry b)
+        => IsSameModIdentityCore(a.Uuid, a.HasMetaLsx, a.DisplayName, a.PakFileName, b.Uuid, b.HasMetaLsx, b.DisplayName, b.PakFileName);
+
+    internal static bool IsSameModIdentity(ModEntry oldMod, PakInfo livePak)
+        => IsSameModIdentityCore(
+            oldMod.Uuid,
+            oldMod.HasMetaLsx,
+            oldMod.DisplayName,
+            oldMod.PakFileName,
+            livePak.Uuid,
+            livePak.HasMetaLsx,
+            string.IsNullOrWhiteSpace(livePak.Name) ? Path.GetFileNameWithoutExtension(livePak.FileName) : livePak.Name,
+            livePak.FileName);
+
+    private static bool IsSameModIdentityCore(
+        string? uuidA,
+        bool hasMetaA,
+        string? nameA,
+        string? pakA,
+        string? uuidB,
+        bool hasMetaB,
+        string? nameB,
+        string? pakB)
+    {
+        bool hasUuidA = !string.IsNullOrWhiteSpace(uuidA);
+        bool hasUuidB = !string.IsNullOrWhiteSpace(uuidB);
+
+        if (hasUuidA)
+        {
+            if (!hasUuidB || !string.Equals(uuidA!.Trim(), uuidB!.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // Require DisplayName parity so distinct intentional variants sharing a UUID
+            // (such as "unique_tav" vs "KAVT - KAZSTRA Virtual Tav") are never auto-replaced.
+            string normA = NormalizeModDisplayName(nameA);
+            string normB = NormalizeModDisplayName(nameB);
+            if (!string.IsNullOrEmpty(normA) && !string.IsNullOrEmpty(normB))
+            {
+                return string.Equals(normA, normB, StringComparison.OrdinalIgnoreCase);
+            }
+
+            return !hasMetaA &&
+                   !hasMetaB &&
+                   !string.IsNullOrWhiteSpace(pakA) &&
+                   string.Equals(pakA, pakB, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (hasUuidB)
+        {
+            return false;
+        }
+
+        return !string.IsNullOrWhiteSpace(pakA) &&
+               string.Equals(pakA, pakB, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeModDisplayName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return string.Empty;
+        }
+
+        return TrailingVersionRegex().Replace(name.Trim(), string.Empty).Trim();
+    }
+
+    /// <summary>
+    /// Repairs profile references when an existing mod's .pak on disk was replaced in-place by another
+    /// version (so the old version is now Missing from both Mods/ and Vault/) and prunes unreferenced
+    /// superseded Missing ghost entries from the library. Vault-pinned older versions are preserved
+    /// untouched so multiple versions can coexist across profiles.
+    /// </summary>
+    public static List<ProfileModUpgradeRecord> ReconcileUpdatedProfileMods(
+        AppSettings settings,
+        LibraryDatabase db,
+        IReadOnlyDictionary<string, string>? liveActivePakHashes = null,
+        ModProfile? singleProfileOnly = null)
+    {
+        var upgrades = new List<ProfileModUpgradeRecord>();
+
+        if (liveActivePakHashes is not null)
+        {
+            foreach (ModEntry mod in db.Mods)
+            {
+                mod.Location = EvaluateModLocation(settings, mod, liveActivePakHashes);
+            }
+        }
+
+        var modById = db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        List<ModEntry> liveCandidates = db.Mods
+            .Where(m => m.Location is ModLocation.Active or ModLocation.Vault &&
+                        !string.IsNullOrWhiteSpace(m.PakFileName))
+            .ToList();
+
+        IEnumerable<ModProfile> targetProfiles = singleProfileOnly is not null
+            ? new[] { singleProfileOnly }
+            : db.Profiles;
+
+        foreach (ModProfile profile in targetProfiles)
+        {
+            bool profileModified = false;
+            for (int i = 0; i < profile.ModIds.Count; i++)
+            {
+                string oldModId = profile.ModIds[i];
+                if (!modById.TryGetValue(oldModId, out ModEntry? oldMod) ||
+                    string.IsNullOrWhiteSpace(oldMod.PakFileName))
+                {
+                    continue;
+                }
+
+                ModEntry? replacement = null;
+                if (oldMod.Location == ModLocation.Missing)
+                {
+                    replacement = liveCandidates
+                        .Where(c => !string.Equals(c.Id, oldMod.Id, StringComparison.OrdinalIgnoreCase) &&
+                                    c.Kind == oldMod.Kind &&
+                                    IsSameModIdentity(oldMod, c))
+                        .OrderByDescending(c => string.Equals(c.PakFileName, oldMod.PakFileName, StringComparison.OrdinalIgnoreCase))
+                        .ThenByDescending(c => ParseVersion64OrZero(c.Version64))
+                        .ThenByDescending(c => c.Location == ModLocation.Active)
+                        .ThenByDescending(c => c.ImportedAtUtc)
+                        .FirstOrDefault();
+                }
+
+                if (replacement is null)
+                {
+                    continue;
+                }
+
+                profile.ModIds[i] = replacement.Id;
+                profileModified = true;
+
+                upgrades.Add(new ProfileModUpgradeRecord(
+                    profile.Id,
+                    profile.Name,
+                    oldMod.Id,
+                    replacement.Id,
+                    replacement.DisplayName,
+                    oldMod.VersionString ?? oldMod.Version64,
+                    replacement.VersionString ?? replacement.Version64));
+            }
+
+            if (profileModified)
+            {
+                // Preserve load order while removing duplicate mod IDs if replacement was already in profile
+                var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                profile.ModIds = profile.ModIds.Where(id => seenIds.Add(id)).ToList();
+                profile.UpdatedAtUtc = DateTime.UtcNow;
+            }
+        }
+
+        if (singleProfileOnly is null)
+        {
+            var referencedIds = db.Profiles
+                .SelectMany(p => p.ModIds)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            db.Mods.RemoveAll(m =>
+                m.Location == ModLocation.Missing &&
+                !referencedIds.Contains(m.Id) &&
+                !string.IsNullOrWhiteSpace(m.PakFileName) &&
+                liveCandidates.Any(c =>
+                    !string.Equals(c.Id, m.Id, StringComparison.OrdinalIgnoreCase) &&
+                    c.Kind == m.Kind &&
+                    IsSameModIdentity(m, c)));
+        }
+
+        return upgrades;
     }
 
     /// <summary>
@@ -445,7 +681,12 @@ public static class ModLibraryService
             string vaultPak = GetVaultPakPath(settings.VaultFolder, mod);
             if (File.Exists(activePak) && !File.Exists(vaultPak))
             {
-                FileTransactionHelper.SafeMoveFile(activePak, vaultPak);
+                string? expectedSha = mod.EffectivePakSha256;
+                if (string.IsNullOrEmpty(expectedSha) ||
+                    string.Equals(HashService.ComputeFileSha256(activePak), expectedSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    FileTransactionHelper.SafeMoveFile(activePak, vaultPak);
+                }
             }
         }
 
@@ -1592,6 +1833,192 @@ public static class ModLibraryService
         bool LsxWritten,
         string? LsxPath,
         int LsxEntryCount);
+
+    public sealed record ProfileModVersionSwitchResult(
+        bool Changed,
+        ModEntry OldMod,
+        ModEntry NewMod,
+        bool SwappedOnDisk,
+        LoadOrderSyncResult? LoadOrderSync);
+
+    /// <summary>
+    /// Returns all available live (Active or Vault, plus the reference mod itself) versions
+    /// sharing the same mod identity as <paramref name="mod"/>, sorted newest-first.
+    /// </summary>
+    public static List<ModEntry> GetAvailableVersionsForMod(ModEntry mod, LibraryDatabase db)
+    {
+        if (mod.Kind is not (ModKind.Pak or ModKind.Hybrid))
+        {
+            return new List<ModEntry> { mod };
+        }
+
+        return db.Mods
+            .Where(c => string.Equals(c.Id, mod.Id, StringComparison.OrdinalIgnoreCase) ||
+                        (c.Location is ModLocation.Active or ModLocation.Vault &&
+                         c.Kind is ModKind.Pak or ModKind.Hybrid &&
+                         IsSameModIdentity(mod, c)))
+            .OrderByDescending(c => ParseVersion64OrZero(c.Version64))
+            .ThenByDescending(c => c.Location == ModLocation.Active)
+            .ThenByDescending(c => c.ImportedAtUtc)
+            .ThenBy(c => c.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Parks any currently active .pak file at <paramref name="activePakPath"/> safely into the Vault
+    /// (preserving or adopting its tracked <see cref="ModEntry"/> so older versions remain usable in other profiles).
+    /// </summary>
+    public static void ParkActivePakOccupantToVault(
+        string activePakPath,
+        string? incomingPakSha,
+        AppSettings settings,
+        LibraryDatabase db,
+        List<string>? fallbackBackups = null)
+    {
+        if (!File.Exists(activePakPath))
+        {
+            return;
+        }
+
+        string existingSha = HashService.ComputeFileSha256(activePakPath);
+        if (!string.IsNullOrEmpty(incomingPakSha) &&
+            string.Equals(existingSha, incomingPakSha, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Delete(activePakPath);
+            return;
+        }
+
+        ModEntry? occupant = db.Mods.FirstOrDefault(m =>
+            string.Equals(m.EffectivePakSha256, existingSha, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(m.ContentHash, existingSha, StringComparison.OrdinalIgnoreCase));
+
+        if (occupant is not null)
+        {
+            MoveModToVault(occupant, settings);
+        }
+        else
+        {
+            try
+            {
+                PakInfo oldInfo = LspkPakReader.ReadPakInfo(activePakPath);
+                ModEntry adopted = CreatePakModEntry(oldInfo, existingSha, db, ModLocation.Active);
+                db.Mods.Add(adopted);
+                MoveModToVault(adopted, settings);
+            }
+            catch
+            {
+                // Ignore non-LSPK files; fallback backup handles preservation below.
+            }
+        }
+
+        if (File.Exists(activePakPath))
+        {
+            BackupFileToVault(activePakPath, Path.Combine("Mods", Path.GetFileName(activePakPath)), settings, fallbackBackups);
+            File.Delete(activePakPath);
+        }
+    }
+
+    /// <summary>
+    /// Switches one mod inside <paramref name="profile"/> from <paramref name="currentModId"/> to another
+    /// library version <paramref name="targetModId"/> at the exact same load-order position. If <paramref name="profile"/>
+    /// is active, swaps files cleanly via Vault and updates load-order files; if inactive, updates only the profile.
+    /// </summary>
+    public static ProfileModVersionSwitchResult SwitchProfileModVersion(
+        ModProfile profile,
+        string currentModId,
+        string targetModId,
+        AppSettings settings,
+        LibraryDatabase db)
+    {
+        ModEntry oldMod = db.Mods.FirstOrDefault(m => string.Equals(m.Id, currentModId, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"Source mod '{currentModId}' was not found in the library.");
+        ModEntry newMod = db.Mods.FirstOrDefault(m => string.Equals(m.Id, targetModId, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"Target mod version '{targetModId}' was not found in the library.");
+
+        int idx = profile.ModIds.FindIndex(id => string.Equals(id, currentModId, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0 || string.Equals(currentModId, targetModId, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ProfileModVersionSwitchResult(false, oldMod, newMod, false, null);
+        }
+
+        bool isActiveProfile = string.Equals(db.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase);
+        bool willModifyActiveOrder = WouldModifyActiveLoadOrder(
+            profile,
+            settings,
+            db,
+            writeLinkedJson: true,
+            writeModSettingsLsxIfActive: isActiveProfile);
+
+        if (isActiveProfile || willModifyActiveOrder)
+        {
+            GameProcessGuard.EnsureGameNotRunning($"switching mod version in '{profile.Name}'");
+        }
+
+        if (isActiveProfile)
+        {
+            ReconcileDiskState(settings, db);
+            if (newMod.Location == ModLocation.Missing)
+            {
+                throw new InvalidOperationException(
+                    $"Cannot activate '{newMod.DisplayName}' ({newMod.VersionString ?? "?"}): files are missing from both disk and Vault.");
+            }
+
+            if (oldMod.Location is ModLocation.Active or ModLocation.Partial)
+            {
+                MoveModToVault(oldMod, settings);
+            }
+
+            if (newMod.Location is ModLocation.Vault or ModLocation.Partial)
+            {
+                if (!string.IsNullOrWhiteSpace(newMod.PakFileName) && !string.IsNullOrWhiteSpace(settings.ModsFolder))
+                {
+                    string activePakPath = GetActivePakPath(settings, newMod);
+                    if (File.Exists(activePakPath))
+                    {
+                        ParkActivePakOccupantToVault(activePakPath, newMod.EffectivePakSha256, settings, db);
+                    }
+                }
+
+                if (newMod.TrackedFiles.Count > 0)
+                {
+                    var trackedKeys = newMod.TrackedFiles
+                        .Select(tf => (tf.Target, Path: tf.RelativePath.Replace('\\', '/')))
+                        .ToHashSet();
+
+                    List<ModEntry> overlappingActive = db.Mods
+                        .Where(m => !string.Equals(m.Id, newMod.Id, StringComparison.OrdinalIgnoreCase) &&
+                                    m.Location is ModLocation.Active or ModLocation.Partial &&
+                                    m.TrackedFiles.Any(otf => trackedKeys.Contains((otf.Target, otf.RelativePath.Replace('\\', '/')))))
+                        .ToList();
+
+                    foreach (ModEntry other in overlappingActive)
+                    {
+                        MoveModToVault(other, settings);
+                    }
+                }
+
+                ActivateModFromVault(newMod, settings);
+            }
+        }
+
+        profile.ModIds[idx] = newMod.Id;
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        profile.ModIds = profile.ModIds.Where(id => seenIds.Add(id)).ToList();
+        profile.UpdatedAtUtc = DateTime.UtcNow;
+
+        ReconcileDiskState(settings, db);
+
+        LoadOrderSyncResult sync = WriteProfileLoadOrderFiles(
+            profile,
+            settings,
+            db,
+            writeLinkedJson: true,
+            writeModSettingsLsxIfActive: isActiveProfile,
+            onlyActiveModsInJson: isActiveProfile,
+            forceWriteModSettingsLsx: isActiveProfile);
+
+        return new ProfileModVersionSwitchResult(true, oldMod, newMod, isActiveProfile, sync);
+    }
 
     /// <summary>
     /// Inserts a mod into a profile, placing orderable PAK/Hybrid mods right before any trailing

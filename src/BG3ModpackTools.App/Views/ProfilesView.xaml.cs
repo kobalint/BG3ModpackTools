@@ -24,6 +24,14 @@ public partial class ProfilesView : UserControl
         public Brush ItemBorderBrush => ThemeManager.GetBrush(IsActive ? "BrushGreen" : "BrushBorder");
     }
 
+    private sealed class ModVersionOption
+    {
+        public required string ModId { get; init; }
+        public required string VersionText { get; init; }
+        public required ModLocation Location { get; init; }
+        public required string Label { get; init; }
+    }
+
     private sealed class ProfileModRow
     {
         public int OrderNumber { get; init; }
@@ -62,6 +70,12 @@ public partial class ProfilesView : UserControl
         public Brush LocationFg => Mod is null ? ThemeManager.GetBrush("BrushCrimson") : FormatHelper.GetLocationFg(Mod.Location);
 
         public string VersionText => Mod?.VersionString ?? "-";
+        public List<ModVersionOption> VersionOptions { get; init; } = new();
+        public ModVersionOption? SelectedVersionOption { get; set; }
+        public bool HasMultipleVersions => VersionOptions.Count > 1;
+        public Visibility SingleVersionVisibility => HasMultipleVersions ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility MultiVersionVisibility => HasMultipleVersions ? Visibility.Visible : Visibility.Collapsed;
+        public string VersionDropdownTooltip => Loc.F("Profiles.VersionSwitch.TooltipFormat", VersionOptions.Count);
         public string SizeText => Mod is null ? "-" : FormatHelper.FormatBytes(Mod.TotalSizeBytes);
         public string FileSummary => Mod is null
             ? ModId
@@ -75,6 +89,7 @@ public partial class ProfilesView : UserControl
     private readonly AppState _state;
     private string? _selectedProfileId;
     private bool _suppressSelectionChanged;
+    private bool _suppressVersionSelectionChanged;
     private bool? _lastStackedMode;
     private bool? _lastCompactHeader;
     private double _savedLeftPaneWidth = 280;
@@ -263,11 +278,18 @@ public partial class ProfilesView : UserControl
         {
             string modId = profile.ModIds[i];
             modMap.TryGetValue(modId, out ModEntry? mod);
+
+            List<ModVersionOption> versionOptions = BuildVersionOptions(mod);
+            ModVersionOption? selectedOption = versionOptions.FirstOrDefault(o =>
+                string.Equals(o.ModId, modId, StringComparison.OrdinalIgnoreCase));
+
             var row = new ProfileModRow
             {
                 OrderNumber = i + 1,
                 ModId = modId,
-                Mod = mod
+                Mod = mod,
+                VersionOptions = versionOptions,
+                SelectedVersionOption = selectedOption
             };
 
             if (string.IsNullOrEmpty(query) ||
@@ -279,8 +301,64 @@ public partial class ProfilesView : UserControl
             }
         }
 
-        ProfileModsGrid.ItemsSource = rows;
+        _suppressVersionSelectionChanged = true;
+        try
+        {
+            ProfileModsGrid.ItemsSource = rows;
+        }
+        finally
+        {
+            _suppressVersionSelectionChanged = false;
+        }
+
         ProfileModsCountText.Text = Loc.F("Profiles.CountFormat", rows.Count, profile.ModIds.Count);
+    }
+
+    private List<ModVersionOption> BuildVersionOptions(ModEntry? mod)
+    {
+        if (mod is null)
+        {
+            return new List<ModVersionOption>();
+        }
+
+        List<ModEntry> versions = ModLibraryService.GetAvailableVersionsForMod(mod, _state.Db);
+        if (versions.Count <= 1)
+        {
+            return new List<ModVersionOption>();
+        }
+
+        var duplicateVerStrings = versions
+            .GroupBy(v => v.VersionString ?? "-", StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var options = new List<ModVersionOption>(versions.Count);
+        foreach (ModEntry v in versions)
+        {
+            string verText = v.VersionString ?? "-";
+            string locLabel = FormatHelper.FormatModLocation(v.Location);
+            string label;
+            if (duplicateVerStrings.Contains(verText))
+            {
+                string shortHash = v.Id.Length > 6 ? v.Id[^6..] : v.Id;
+                label = Loc.F("Profiles.VersionSwitch.OptionHashFormat", verText, locLabel, shortHash);
+            }
+            else
+            {
+                label = Loc.F("Profiles.VersionSwitch.OptionFormat", verText, locLabel);
+            }
+
+            options.Add(new ModVersionOption
+            {
+                ModId = v.Id,
+                VersionText = verText,
+                Location = v.Location,
+                Label = label
+            });
+        }
+
+        return options;
     }
 
     private void OnProfileSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -491,6 +569,7 @@ public partial class ProfilesView : UserControl
 
             string profileName = dlg.ProfileName;
             bool installActive = dlg.InstallActiveNow;
+            bool applyConfigs = dlg.ApplyModConfigs;
 
             if (installActive && !_state.EnsureGameClosedBeforeFileOps(Window.GetWindow(this)))
             {
@@ -506,7 +585,8 @@ public partial class ProfilesView : UserControl
                 {
                     ProfileName = profileName,
                     InstallActiveNow = installActive,
-                    SetAsActiveProfile = installActive
+                    SetAsActiveProfile = installActive,
+                    ApplyModConfigs = applyConfigs
                 },
                 _state.Settings,
                 _state.Db,
@@ -903,6 +983,8 @@ public partial class ProfilesView : UserControl
             IncludeGeneratedFolder = dlg.IncludeGeneratedFolder,
             SelectedGeneratedGroupKeys = dlg.SelectedGeneratedGroupKeys,
             IncludeBinMods = dlg.IncludeBinMods,
+            IncludeModConfigs = dlg.IncludeModConfigs,
+            SelectedModConfigKeys = dlg.SelectedModConfigKeys,
             IncludeOrderJson = dlg.IncludeOrderJson,
             IncludeManifestAndReadme = dlg.IncludeManifestAndReadme,
             CompressionLevel = dlg.CompressionLevel
@@ -996,6 +1078,21 @@ public partial class ProfilesView : UserControl
                 progress));
 
             _state.SetBusy(false);
+
+            if (plan.UpgradedMods.Count > 0)
+            {
+                _state.SaveLibraryAndCache();
+                foreach (ProfileModUpgradeRecord u in plan.UpgradedMods)
+                {
+                    _state.Log(Loc.F(
+                        "App.ProfileModUpgradedLog",
+                        u.DisplayName,
+                        u.ProfileName,
+                        u.OldVersion ?? "?",
+                        u.NewVersion ?? "?"));
+                }
+                _state.NotifyStateChanged();
+            }
 
             var preview = new SwitchPreviewDialog(plan)
             {
@@ -1351,6 +1448,8 @@ public partial class ProfilesView : UserControl
         }
 
         if (FindVisualParent<ButtonBase>(source) is not null ||
+            FindVisualParent<ComboBox>(source) is not null ||
+            FindVisualParent<ComboBoxItem>(source) is not null ||
             FindVisualParent<ScrollBar>(source) is not null ||
             FindVisualParent<DataGridColumnHeader>(source) is not null)
         {
@@ -1639,6 +1738,98 @@ public partial class ProfilesView : UserControl
         }
 
         return null;
+    }
+
+    private void OnRowVersionSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressVersionSelectionChanged)
+        {
+            return;
+        }
+
+        if (sender is not ComboBox combo || !combo.IsLoaded || e.RemovedItems.Count == 0)
+        {
+            return;
+        }
+
+        if (combo.DataContext is not ProfileModRow row || combo.SelectedItem is not ModVersionOption chosen)
+        {
+            return;
+        }
+
+        if (string.Equals(chosen.ModId, row.ModId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        ModProfile? profile = GetSelectedProfile();
+        if (profile is null)
+        {
+            return;
+        }
+
+        ModVersionOption? previousOption = row.VersionOptions.FirstOrDefault(o =>
+            string.Equals(o.ModId, row.ModId, StringComparison.OrdinalIgnoreCase));
+
+        bool isActiveProfile = string.Equals(_state.Db.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase);
+        bool allowed = isActiveProfile
+            ? _state.EnsureGameClosedBeforeFileOps(Window.GetWindow(this))
+            : EnsureAllowedToModifyProfileLoadOrder(profile, writeLinkedJson: true, writeModSettingsLsxIfActive: false);
+        if (!allowed)
+        {
+            RevertComboSelection(combo, row, previousOption);
+            return;
+        }
+
+        try
+        {
+            ModLibraryService.ProfileModVersionSwitchResult res = ModLibraryService.SwitchProfileModVersion(
+                profile,
+                row.ModId,
+                chosen.ModId,
+                _state.Settings,
+                _state.Db);
+
+            if (!res.Changed)
+            {
+                return;
+            }
+
+            _state.SaveLibraryAndCache();
+            _state.Log(Loc.F(
+                "Profiles.VersionSwitch.Log",
+                res.NewMod.DisplayName,
+                res.OldMod.VersionString ?? "-",
+                res.NewMod.VersionString ?? "-",
+                profile.Name));
+            LogSyncResult(res.LoadOrderSync, null);
+            _state.NotifyStateChanged();
+            RestoreProfileGridSelection(new[] { chosen.ModId });
+        }
+        catch (Exception ex)
+        {
+            RevertComboSelection(combo, row, previousOption);
+            MessageBox.Show(
+                Window.GetWindow(this),
+                ex.Message,
+                Loc.T("Profiles.VersionSwitch.ErrorTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
+    private void RevertComboSelection(ComboBox combo, ProfileModRow row, ModVersionOption? previousOption)
+    {
+        _suppressVersionSelectionChanged = true;
+        try
+        {
+            row.SelectedVersionOption = previousOption;
+            combo.SelectedItem = previousOption;
+        }
+        finally
+        {
+            _suppressVersionSelectionChanged = false;
+        }
     }
 
     private void OnInspectModClick(object sender, RoutedEventArgs e)

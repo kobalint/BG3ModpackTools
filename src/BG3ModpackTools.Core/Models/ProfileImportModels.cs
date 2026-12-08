@@ -46,6 +46,20 @@ public sealed class ModpackImportItem
 }
 
 /// <summary>
+/// Staged mod configuration file discovered inside Configs/ of an imported .7z modpack archive.
+/// </summary>
+public sealed class ModpackImportConfigFile
+{
+    public string ConfigKey { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string StagingFullPath { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public bool ExistsLocally { get; set; }
+    public bool MatchesExistingOnDisk { get; set; }
+}
+
+/// <summary>
 /// Inspected contents of an exported .7z modpack archive ready for confirmation and profile import.
 /// </summary>
 public sealed class ModpackImportPlan
@@ -58,6 +72,7 @@ public sealed class ModpackImportPlan
     public bool HasManifest { get; set; }
     public string SuggestedProfileName { get; set; } = string.Empty;
     public List<ModpackImportItem> Items { get; set; } = new();
+    public List<ModpackImportConfigFile> ModConfigs { get; set; } = new();
     public List<string> OrderJsonUuids { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
 }
@@ -70,6 +85,7 @@ public sealed class ModpackImportOptions
     public string ProfileName { get; set; } = string.Empty;
     public bool InstallActiveNow { get; set; } = true;
     public bool SetAsActiveProfile { get; set; } = true;
+    public bool ApplyModConfigs { get; set; } = true;
 }
 
 /// <summary>
@@ -83,6 +99,8 @@ public sealed class ModpackImportResult
     public int ImportedPakCount { get; set; }
     public int ImportedDataFileCount { get; set; }
     public int ImportedGameFileCount { get; set; }
+    public int AppliedModConfigCount { get; set; }
+    public int SkippedModConfigCount { get; set; }
     public List<string> BackedUpOriginalGameFiles { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
     public List<string> Errors { get; set; } = new();

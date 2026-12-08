@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     private readonly ProfilesView _profilesView;
     private readonly LoadOrderReviewView _reviewView;
     private readonly MultiplayerVerifyView _verifyView;
+    private readonly ModpackAutoSyncCoordinator _autoSyncCoordinator;
+    private readonly ModpackSyncView _syncView;
     private readonly LibraryView _libraryView;
     private readonly SettingsView _settingsView;
     private readonly DispatcherTimer _gameProcessTimer;
@@ -45,6 +47,8 @@ public partial class MainWindow : Window
         _profilesView = new ProfilesView(state);
         _reviewView = new LoadOrderReviewView(state);
         _verifyView = new MultiplayerVerifyView(state);
+        _autoSyncCoordinator = new ModpackAutoSyncCoordinator(state);
+        _syncView = new ModpackSyncView(state, _autoSyncCoordinator);
         _libraryView = new LibraryView(state);
         _settingsView = new SettingsView(state);
 
@@ -93,6 +97,8 @@ public partial class MainWindow : Window
             _gameProcessTimer.Stop();
             ThemeManager.ThemeChanged -= OnThemeChanged;
             LocalizationManager.Instance.LanguageChanged -= OnLanguageChanged;
+            _autoSyncCoordinator.Dispose();
+            _ = _syncView.ShutdownAsync();
             _shutdownCts.Cancel();
             _shutdownCts.Dispose();
         };
@@ -298,6 +304,7 @@ public partial class MainWindow : Window
             NavProfiles.Style = navStyle;
             NavReview.Style = navStyle;
             NavVerify.Style = navStyle;
+            NavSync.Style = navStyle;
             NavLibrary.Style = navStyle;
             NavSettings.Style = navStyle;
         }
@@ -349,15 +356,26 @@ public partial class MainWindow : Window
         {
             _state.SetBusy(true, Loc.T("App.ScanningMods"));
             var progress = new Progress<string>(msg => _state.SetBusy(true, msg));
+            var profileUpgrades = new List<ProfileModUpgradeRecord>();
             var (adopted, updated) = await Task.Run(() => ModLibraryService.ScanAndAdoptActiveModsAsync(
                 _state.Settings,
                 _state.Db,
                 _state.Cache,
                 progress,
-                _shutdownCts.Token), _shutdownCts.Token);
+                _shutdownCts.Token,
+                profileUpgrades), _shutdownCts.Token);
 
             _state.SaveLibraryAndCache();
             _state.Log(Loc.F("App.StartupScanLog", _state.Db.Mods.Count, adopted, updated));
+            foreach (ProfileModUpgradeRecord u in profileUpgrades)
+            {
+                _state.Log(Loc.F(
+                    "App.ProfileModUpgradedLog",
+                    u.DisplayName,
+                    u.ProfileName,
+                    u.OldVersion ?? "?",
+                    u.NewVersion ?? "?"));
+            }
             _state.NotifyStateChanged();
 
             await _reviewView.LoadOrRefreshInitialAuditAsync();
@@ -404,6 +422,7 @@ public partial class MainWindow : Window
         int verifyAlerts = _state.LatestVerifyCriticalCount;
         NavVerifyAlertBadge.Visibility = verifyAlerts > 0 ? Visibility.Visible : Visibility.Collapsed;
         NavVerifyAlertCount.Text = verifyAlerts.ToString();
+        NavSyncLiveBadge.Visibility = _syncView.IsLanHostActive ? Visibility.Visible : Visibility.Collapsed;
         UpdateQuickActionButtons();
     }
 
@@ -518,6 +537,11 @@ public partial class MainWindow : Window
         {
             ViewHost.Content = _verifyView;
             _verifyView.RefreshPresentation();
+        }
+        else if (NavSync.IsChecked == true)
+        {
+            ViewHost.Content = _syncView;
+            _syncView.RefreshView();
         }
         else if (NavLibrary.IsChecked == true)
         {

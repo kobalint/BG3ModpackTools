@@ -1,0 +1,343 @@
+<UserControl x:Class="BG3ModpackTools.App.Views.ModpackSyncView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:helpers="clr-namespace:BG3ModpackTools.App.Helpers"
+             SizeChanged="OnViewSizeChanged">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header, Profile Selector, Role & Content Options -->
+        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                    <TextBlock x:Name="SyncStatusPillText"
+                               DockPanel.Dock="Right"
+                               VerticalAlignment="Center"
+                               FontFamily="Consolas"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource BrushAccentSoft}"
+                               Margin="12,0,0,0" />
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="{helpers:Loc Sync.Title}" />
+                        <TextBlock Style="{StaticResource MutedCaption}" Text="{helpers:Loc Sync.Subtitle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </DockPanel>
+
+                <WrapPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{helpers:Loc Sync.Label.Profile}" VerticalAlignment="Center" Margin="0,0,6,4" FontWeight="SemiBold" />
+                    <ComboBox x:Name="ProfileCombo"
+                              Width="220"
+                              DisplayMemberPath="Name"
+                              SelectionChanged="OnProfileComboChanged"
+                              Margin="0,0,14,4" />
+
+                    <TextBlock Text="{helpers:Loc Sync.Label.Role}" VerticalAlignment="Center" Margin="0,0,6,4" FontWeight="SemiBold" />
+                    <RadioButton x:Name="RoleHostRadio"
+                                 GroupName="SyncRoleGroup"
+                                 Content="{helpers:Loc Sync.Role.Host}"
+                                 IsChecked="True"
+                                 Checked="OnRoleChanged"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,10,4" />
+                    <RadioButton x:Name="RoleClientRadio"
+                                 GroupName="SyncRoleGroup"
+                                 Content="{helpers:Loc Sync.Role.Client}"
+                                 Checked="OnRoleChanged"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,16,4" />
+
+                    <WrapPanel x:Name="HostOptionsPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox x:Name="IncludeTrackedCheck"
+                                  Content="{helpers:Loc Sync.Opt.IncludeTracked}"
+                                  IsChecked="True"
+                                  Click="OnContentOptionChanged"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,10,4" />
+                        <CheckBox x:Name="IncludeGeneratedCheck"
+                                  Content="{helpers:Loc Sync.Opt.IncludeGenerated}"
+                                  Click="OnContentOptionChanged"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,10,4" />
+                        <CheckBox x:Name="IncludeBinModsCheck"
+                                  Content="{helpers:Loc Sync.Opt.IncludeBin}"
+                                  Click="OnContentOptionChanged"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,10,4" />
+                        <CheckBox x:Name="IncludeModConfigsCheck"
+                                  Content="{helpers:Loc Sync.Opt.IncludeModConfigs}"
+                                  Click="OnContentOptionChanged"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,6,4" />
+                        <Button x:Name="SelectModConfigsButton"
+                                Content="{helpers:Loc Sync.Btn.SelectConfigs}"
+                                Click="OnSelectModConfigsClick"
+                                Padding="8,2"
+                                FontSize="11.5"
+                                Margin="0,0,0,4" />
+                    </WrapPanel>
+
+                    <WrapPanel x:Name="ClientOptionsPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                        <CheckBox x:Name="ClientApplyConfigsCheck"
+                                  Content="{helpers:Loc Sync.Client.ApplyConfigs}"
+                                  ToolTip="{helpers:Loc Sync.Client.ApplyConfigsTooltip}"
+                                  IsChecked="True"
+                                  Click="OnClientApplyConfigsChanged"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,0,4" />
+                    </WrapPanel>
+                </WrapPanel>
+            </Grid>
+        </Border>
+
+        <!-- Transport Mode Switcher & Configuration Card -->
+        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+            <StackPanel>
+                <!-- Mode Radio Switcher -->
+                <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <RadioButton x:Name="ModeCloudRadio"
+                                 GroupName="SyncModeGroup"
+                                 Content="{helpers:Loc Sync.Mode.Cloud}"
+                                 IsChecked="True"
+                                 Checked="OnModeChanged"
+                                 FontWeight="SemiBold"
+                                 Margin="0,0,18,0" />
+                    <RadioButton x:Name="ModeLanRadio"
+                                 GroupName="SyncModeGroup"
+                                 Content="{helpers:Loc Sync.Mode.Lan}"
+                                 Checked="OnModeChanged"
+                                 FontWeight="SemiBold" />
+                </WrapPanel>
+
+                <!-- 1. Google Drive / Cloud Synced Folder Panel -->
+                <StackPanel x:Name="CloudPanel">
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <RadioButton x:Name="CloudLocalFolderRadio"
+                                     GroupName="CloudSubModeGroup"
+                                     Content="{helpers:Loc Sync.Cloud.SubModeFolder}"
+                                     IsChecked="True"
+                                     Checked="OnCloudSubModeChanged"
+                                     Margin="0,0,16,0" />
+                        <RadioButton x:Name="CloudGoogleApiRadio"
+                                     GroupName="CloudSubModeGroup"
+                                     Content="{helpers:Loc Sync.Cloud.SubModeApi}"
+                                     Checked="OnCloudSubModeChanged" />
+                    </WrapPanel>
+
+                    <!-- 1A. Local Synced Folder (Google Drive Desktop / OneDrive / SMB) -->
+                    <StackPanel x:Name="CloudLocalFolderBox" Margin="0,0,0,8">
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{helpers:Loc Sync.Cloud.FolderPath}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBox x:Name="LocalSyncFolderTextBox"
+                                     Grid.Column="1"
+                                     LostFocus="OnSyncTextFieldLostFocus"
+                                     Margin="0,0,8,0" />
+                            <Button Grid.Column="2"
+                                    Content="{helpers:Loc Sync.Cloud.Browse}"
+                                    Click="OnBrowseLocalFolderClick" />
+                        </Grid>
+
+                        <WrapPanel x:Name="SuggestedCloudRow" Orientation="Horizontal">
+                            <TextBlock Text="{helpers:Loc Sync.Cloud.DetectedFolders}" Style="{StaticResource MutedCaption}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox x:Name="SuggestedCloudCombo" Width="320" Margin="0,0,8,0" />
+                            <Button Content="{helpers:Loc Sync.Cloud.UseSuggested}" Click="OnUseSuggestedCloudClick" />
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <!-- 1B. Direct Google Drive REST API (OAuth2 PKCE) -->
+                    <StackPanel x:Name="CloudGoogleApiBox" Visibility="Collapsed" Margin="0,0,0,8">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                            <Button Content="{helpers:Loc Sync.Cloud.ImportOAuth}" Click="OnImportOAuthJsonClick" Margin="0,0,8,4" />
+                            <Button x:Name="GoogleSignInButton" Content="{helpers:Loc Sync.Cloud.SignIn}" Click="OnGoogleSignInClick" Margin="0,0,8,4" />
+                            <Button x:Name="GoogleSignOutButton" Content="{helpers:Loc Sync.Cloud.SignOut}" Click="OnGoogleSignOutClick" Margin="0,0,10,4" Visibility="Collapsed" />
+                            <Border Background="{DynamicResource BrushBgElevated}" CornerRadius="10" Padding="10,3" Margin="0,0,0,4">
+                                <TextBlock x:Name="GoogleAuthBadgeText" FontSize="11.5" Foreground="{DynamicResource BrushAccentSoft}" />
+                            </Border>
+                        </WrapPanel>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{helpers:Loc Sync.Cloud.DriveFolderInput}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBox x:Name="DriveFolderIdTextBox"
+                                     Grid.Column="1"
+                                     LostFocus="OnSyncTextFieldLostFocus" />
+                        </Grid>
+                        <TextBlock Text="{helpers:Loc Sync.Cloud.ApiHint}" Style="{StaticResource MutedCaption}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- Cloud Action Buttons (Host vs Client) -->
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox x:Name="AutoPublishCheck"
+                                  Content="{helpers:Loc Sync.Host.AutoPublish}"
+                                  ToolTip="{helpers:Loc Sync.Host.AutoPublishTooltip}"
+                                  Click="OnAutoPublishChanged"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,14,4" />
+                        <Button x:Name="PreviewPublishButton"
+                                Content="{helpers:Loc Sync.Btn.PreviewPublish}"
+                                Click="OnPreviewPublishClick"
+                                Margin="0,0,8,4" />
+                        <Button x:Name="PublishNowButton"
+                                Content="{helpers:Loc Sync.Btn.PublishNow}"
+                                Style="{StaticResource AccentButton}"
+                                Click="OnPublishNowClick"
+                                Margin="0,0,8,4" />
+                        <Button x:Name="CheckUpdatesButton"
+                                Content="{helpers:Loc Sync.Btn.CheckUpdates}"
+                                Click="OnCheckCloudUpdatesClick"
+                                Margin="0,0,8,4"
+                                Visibility="Collapsed" />
+                        <Button x:Name="ApplyCloudSyncButton"
+                                Content="{helpers:Loc Sync.Btn.ApplySync}"
+                                Style="{StaticResource AccentButton}"
+                                Click="OnApplyCloudSyncClick"
+                                Margin="0,0,0,4"
+                                Visibility="Collapsed"
+                                IsEnabled="False" />
+                    </WrapPanel>
+                </StackPanel>
+
+                <!-- 2. Local Network (LAN P2P) Panel -->
+                <StackPanel x:Name="LanPanel" Visibility="Collapsed">
+                    <!-- LAN Host Card -->
+                    <StackPanel x:Name="LanHostBox">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                            <Button x:Name="LanShareToggleButton"
+                                    Content="{helpers:Loc Sync.Lan.StartSharing}"
+                                    Style="{StaticResource AccentButton}"
+                                    Click="OnToggleLanShareClick"
+                                    Margin="0,0,14,4" />
+                            <TextBlock Text="{helpers:Loc Sync.Lan.EndpointLabel}" VerticalAlignment="Center" Margin="0,0,6,4" FontWeight="SemiBold" />
+                            <TextBlock x:Name="LanEndpointText" FontFamily="Consolas" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource BrushAccentSoft}" Margin="0,0,8,4" />
+                            <Button x:Name="CopyLanEndpointButton" Content="{helpers:Loc Sync.Lan.CopyEndpoint}" Click="OnCopyLanEndpointClick" Margin="0,0,16,4" />
+
+                            <TextBlock Text="{helpers:Loc Sync.Lan.PinLabel}" VerticalAlignment="Center" Margin="0,0,6,4" FontWeight="SemiBold" />
+                            <Border Background="{DynamicResource BrushBadgeGreenBg}" CornerRadius="6" Padding="10,3" Margin="0,0,8,4">
+                                <TextBlock x:Name="LanPinText" FontFamily="Consolas" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource BrushGreen}" />
+                            </Border>
+                            <Button x:Name="CopyLanPinButton" Content="{helpers:Loc Sync.Lan.CopyPin}" Click="OnCopyLanPinClick" Margin="0,0,6,4" />
+                            <Button x:Name="NewLanPinButton" Content="{helpers:Loc Sync.Lan.NewPin}" Click="OnRegenerateLanPinClick" Margin="0,0,0,4" />
+                        </WrapPanel>
+                        <TextBlock x:Name="LanHostStatsText" Style="{StaticResource MutedCaption}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- LAN Client Card -->
+                    <StackPanel x:Name="LanClientBox" Visibility="Collapsed">
+                        <TextBlock Text="{helpers:Loc Sync.Lan.DiscoveredHosts}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <DataGrid x:Name="LanPeersGrid"
+                                  IsReadOnly="True"
+                                  Height="108"
+                                  SelectionMode="Single"
+                                  SelectionChanged="OnLanPeerSelected"
+                                  Margin="0,0,0,8">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Lan.Col.Machine" Binding="{Binding MachineName}" Width="1.1*" />
+                                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Lan.Col.Profile" Binding="{Binding ProfileName}" Width="1.3*" />
+                                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Lan.Col.Rev" Binding="{Binding RevisionDisplay}" Width="68" />
+                                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Lan.Col.Mods" Binding="{Binding ModCount}" Width="66" />
+                                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Lan.Col.Size" Binding="{Binding SizeDisplay}" Width="88" />
+                                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Lan.Col.Endpoint" Binding="{Binding EndpointDisplay}" Width="1.2*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{helpers:Loc Sync.Lan.TargetEndpoint}" VerticalAlignment="Center" Margin="0,0,6,4" />
+                            <TextBox x:Name="LanTargetEndpointTextBox"
+                                     Width="190"
+                                     LostFocus="OnSyncTextFieldLostFocus"
+                                     Margin="0,0,12,4" />
+                            <TextBlock Text="{helpers:Loc Sync.Lan.PinInput}" VerticalAlignment="Center" Margin="0,0,6,4" />
+                            <TextBox x:Name="LanPinInputTextBox"
+                                     Width="100"
+                                     FontFamily="Consolas"
+                                     Margin="0,0,12,4" />
+                            <Button x:Name="LanConnectPreviewButton"
+                                    Content="{helpers:Loc Sync.Lan.Btn.ConnectPreview}"
+                                    Click="OnLanConnectPreviewClick"
+                                    Margin="0,0,8,4" />
+                            <Button x:Name="LanSyncPullButton"
+                                    Content="{helpers:Loc Sync.Lan.Btn.SyncFromLan}"
+                                    Style="{StaticResource AccentButton}"
+                                    Click="OnLanSyncPullClick"
+                                    IsEnabled="False"
+                                    Margin="0,0,0,4" />
+                        </WrapPanel>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Delta Preview Grid -->
+        <DataGrid x:Name="SyncPreviewGrid"
+                  Grid.Row="2"
+                  IsReadOnly="True"
+                  SelectionMode="Extended">
+            <DataGrid.Columns>
+                <DataGridTemplateColumn helpers:LocHelper.HeaderKey="Sync.Col.Status" Width="148">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Border Background="{Binding StatusBg}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusFg}" FontSize="11.5" FontWeight="SemiBold" />
+                            </Border>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Col.DisplayName" Binding="{Binding DisplayName}" Width="1.5*" MinWidth="150" />
+                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Col.RelPath" Binding="{Binding RelativePath}" Width="1.6*" MinWidth="160" />
+                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Col.Category" Binding="{Binding CategoryLabel}" Width="125" />
+                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Col.Size" Binding="{Binding SizeDisplay}" Width="88" />
+                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Col.Transfer" Binding="{Binding TransferDisplay}" Width="96" />
+                <DataGridTextColumn helpers:LocHelper.HeaderKey="Sync.Col.Notes" Binding="{Binding Notes}" Width="1.8*" MinWidth="180" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- Bottom Transfer Progress & Summary Bar -->
+        <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <DockPanel x:Name="TransferProgressPanel" Grid.Row="0" Margin="0,0,0,6" Visibility="Collapsed">
+                <Button x:Name="CancelSyncButton"
+                        DockPanel.Dock="Right"
+                        Content="{helpers:Loc Sync.Btn.Cancel}"
+                        Click="OnCancelSyncClick"
+                        Margin="10,0,0,0" />
+                <TextBlock x:Name="TransferProgressText"
+                           DockPanel.Dock="Top"
+                           Style="{StaticResource MutedCaption}"
+                           FontFamily="Consolas"
+                           Margin="0,0,0,4" />
+                <ProgressBar x:Name="TransferProgressBar"
+                             Height="8"
+                             Minimum="0"
+                             Maximum="100"
+                             Foreground="{DynamicResource BrushAccentSoft}"
+                             Background="{DynamicResource BrushBgElevated}"
+                             BorderThickness="0" />
+            </DockPanel>
+
+            <TextBlock x:Name="SummaryBannerText"
+                       Grid.Row="1"
+                       Style="{StaticResource MutedCaption}"
+                       TextTrimming="CharacterEllipsis" />
+        </Grid>
+    </Grid>
+</UserControl>

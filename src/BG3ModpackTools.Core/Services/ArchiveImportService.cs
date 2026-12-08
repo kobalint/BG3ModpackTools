@@ -220,6 +220,16 @@ public static class ArchiveImportService
                     {
                         if (existing.Location == ModLocation.Vault)
                         {
+                            if (File.Exists(activePath))
+                            {
+                                ModLibraryService.ParkActivePakOccupantToVault(
+                                    activePath,
+                                    existing.EffectivePakSha256 ?? existing.ContentHash,
+                                    settings,
+                                    db,
+                                    result.BackedUpUnmanagedFiles);
+                            }
+
                             if (!File.Exists(activePath))
                             {
                                 ModLibraryService.ActivateModFromVault(existing, settings);
@@ -258,9 +268,13 @@ public static class ArchiveImportService
             {
                 if (installActiveNow)
                 {
-                    // Never lose the mod or clobber another PAK with the same filename: park in Vault if active slot is occupied.
-                    BackupFileToVault(dstPath, Path.Combine("Mods", newMod.PakFileName!), settings, result);
-                    File.Delete(dstPath);
+                    // Park the displaced version cleanly into the Vault as a tracked mod so other profiles can still use it.
+                    ModLibraryService.ParkActivePakOccupantToVault(
+                        dstPath,
+                        sha256,
+                        settings,
+                        db,
+                        result.BackedUpUnmanagedFiles);
                 }
                 else
                 {
@@ -486,10 +500,17 @@ public static class ArchiveImportService
         {
             if (installActiveNow)
             {
-                BackupFileToVault(dstPak, Path.Combine("Mods", hybrid.PakFileName!), settings, result);
+                ModLibraryService.ParkActivePakOccupantToVault(
+                    dstPak,
+                    pakSha,
+                    settings,
+                    db,
+                    result.BackedUpUnmanagedFiles);
             }
-
-            File.Delete(dstPak);
+            else
+            {
+                File.Delete(dstPak);
+            }
         }
 
         FileTransactionHelper.SafeMoveFile(pakItem.StagingFullPath, dstPak);
@@ -1116,13 +1137,40 @@ public static class ArchiveImportService
             return;
         }
 
-        if (!profile.ModIds.Contains(modId, StringComparer.OrdinalIgnoreCase))
+        if (profile.ModIds.Contains(modId, StringComparer.OrdinalIgnoreCase))
         {
-            ModLibraryService.InsertModIntoProfile(profile, modId, db);
-            if (!string.IsNullOrWhiteSpace(profile.LinkedOrderJsonPath))
+            return;
+        }
+
+        var modById = db.Mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        if (modById.TryGetValue(modId, out ModEntry? incoming) &&
+            incoming.Kind is ModKind.Pak or ModKind.Hybrid)
+        {
+            for (int i = 0; i < profile.ModIds.Count; i++)
             {
-                ModLibraryService.LinkCompanionModsToOrderJson(db, profile.LinkedOrderJsonPath, profile.ModIds);
+                if (modById.TryGetValue(profile.ModIds[i], out ModEntry? existingInProfile) &&
+                    existingInProfile.Kind is ModKind.Pak or ModKind.Hybrid &&
+                    (ModLibraryService.IsSameModIdentity(existingInProfile, incoming) ||
+                     (!string.IsNullOrWhiteSpace(existingInProfile.PakFileName) &&
+                      !string.IsNullOrWhiteSpace(incoming.PakFileName) &&
+                      string.Equals(existingInProfile.PakFileName, incoming.PakFileName, StringComparison.OrdinalIgnoreCase))))
+                {
+                    profile.ModIds[i] = modId;
+                    profile.UpdatedAtUtc = DateTime.UtcNow;
+                    if (!string.IsNullOrWhiteSpace(profile.LinkedOrderJsonPath))
+                    {
+                        ModLibraryService.LinkCompanionModsToOrderJson(db, profile.LinkedOrderJsonPath, profile.ModIds);
+                    }
+
+                    return;
+                }
             }
+        }
+
+        ModLibraryService.InsertModIntoProfile(profile, modId, db);
+        if (!string.IsNullOrWhiteSpace(profile.LinkedOrderJsonPath))
+        {
+            ModLibraryService.LinkCompanionModsToOrderJson(db, profile.LinkedOrderJsonPath, profile.ModIds);
         }
     }
 

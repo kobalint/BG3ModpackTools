@@ -61,4 +61,7 @@ public sealed class AppSettings
     public string LanguageCode { get; set; } = "en";
     public Bg3LaunchRenderer LaunchRenderer { get; set; } = Bg3LaunchRenderer.DirectX11;
     public bool CheckUpdatesOnStartup { get; set; } = true;
+    public int LanSyncPort { get; set; } = 47832;
+    public int LanDiscoveryPort { get; set; } = 47833;
+    public string? GoogleDriveClientId { get; set; }
 }

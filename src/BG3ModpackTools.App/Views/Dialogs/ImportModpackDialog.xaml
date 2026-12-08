@@ -71,6 +71,12 @@
                 <RadioButton x:Name="StoreVaultRadio">
                     <TextBlock Text="{helpers:Loc Dialog.ImportPack.StoreVault}" TextWrapping="Wrap" />
                 </RadioButton>
+                <CheckBox x:Name="ApplyModConfigsCheck"
+                          IsChecked="True"
+                          Margin="0,8,0,0"
+                          Visibility="Collapsed">
+                    <TextBlock x:Name="ApplyModConfigsLabel" TextWrapping="Wrap" />
+                </CheckBox>
             </StackPanel>
         </Border>
 

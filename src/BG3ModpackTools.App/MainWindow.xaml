@@ -149,6 +149,15 @@
                             </DockPanel>
                         </RadioButton>
 
+                        <RadioButton x:Name="NavSync" Style="{StaticResource NavButton}" Checked="OnNavChecked">
+                            <DockPanel LastChildFill="True">
+                                <Border x:Name="NavSyncLiveBadge" DockPanel.Dock="Right" Background="{DynamicResource BrushBadgeGreenBg}" CornerRadius="10" Padding="7,1" Margin="6,0,0,0" Visibility="Collapsed">
+                                    <TextBlock Text="{helpers:Loc Sync.NavLiveLan}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource BrushGreen}" />
+                                </Border>
+                                <TextBlock Text="{helpers:Loc Nav.Sync}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </RadioButton>
+
                         <RadioButton x:Name="NavLibrary" Style="{StaticResource NavButton}" Checked="OnNavChecked">
                             <DockPanel LastChildFill="True">
                                 <Border DockPanel.Dock="Right" Background="{DynamicResource BrushBgElevated}" CornerRadius="10" Padding="7,1" Margin="6,0,0,0">

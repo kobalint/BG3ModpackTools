@@ -35,6 +35,18 @@ public sealed class SwitchActionItem
 }
 
 /// <summary>
+/// Records an automatic in-place profile upgrade from a superseded/older mod version to a matching newer version on disk.
+/// </summary>
+public sealed record ProfileModUpgradeRecord(
+    string ProfileId,
+    string ProfileName,
+    string OldModId,
+    string NewModId,
+    string DisplayName,
+    string? OldVersion,
+    string? NewVersion);
+
+/// <summary>
 /// Dry-run plan describing every file move, shared mod kept in place, missing mod, or conflict before switching profiles.
 /// </summary>
 public sealed class SwitchPlan
@@ -43,6 +55,7 @@ public sealed class SwitchPlan
     public string TargetProfileName { get; set; } = string.Empty;
     public SwitchMode SwitchMode { get; set; }
     public List<SwitchActionItem> Actions { get; set; } = new();
+    public List<ProfileModUpgradeRecord> UpgradedMods { get; set; } = new();
 
     public int SharedCount => Actions.Count(a => a.ActionType is SwitchActionType.StayInPlace or SwitchActionType.AdoptUntrackedToProfile);
     public int DeactivateCount => Actions.Count(a => a.ActionType is SwitchActionType.MoveToVault or SwitchActionType.AdoptUntrackedToVault);
