@@ -3,7 +3,7 @@
 
   # BG3 Modpack Tools
 
-  **Portable Windows modpack profile switcher, Cloud/LAN modpack syncer, co-op verifier, and single-copy Vault toolkit for Baldur's Gate 3**
+  **Portable Windows modpack profile switcher, Cloud/LAN modpack syncer for Baldur's Gate 3**
 
   [![Release](https://img.shields.io/github/v/release/kobalint/BG3ModpackTools?color=C8433B&label=Release)](https://github.com/kobalint/BG3ModpackTools/releases/latest)
   ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows)
@@ -15,12 +15,7 @@
 
 ---
 
-> [!WARNING]
-> **Early Preview / Vibe Coded — Needs Broader Testing**
->
-> This project was **vibe coded** (built iteratively with AI assistance) to replace manual `.bat` scripts for switching between Baldur's Gate 3 modpack profiles, verifying co-op parity, and syncing modpacks across PCs.
->
-> It works well in daily local use and passes an **11-suite automated sandbox test harness**, and it is built with non-destructive safety mechanisms (in-place `.bg3mpm_orig` backups of replaced game files, automatic `modsettings.lsx.bak` backups, and a running-game process guard). **However, it still needs wider community testing across diverse mod setups.** Please back up your BG3 `Mods` folder, `Data` folder, `bin` folder, and `modsettings.lsx` before experimenting, and feel free to open an issue if you run into any bugs!
+I used Antigravity to make this application. I tested almost every parts of it because I actually created it to solve certain situations and worked perfectly for me.
 
 ---
 
