@@ -17,6 +17,11 @@ public static class AppUpdateUiHelper
         CancellationToken cancellationToken = default)
     {
         AppUpdateService.CleanupStaleUpdateArtifacts();
+        _ = Task.Delay(2500, cancellationToken).ContinueWith(
+            _ => AppUpdateService.CleanupStaleUpdateArtifacts(),
+            cancellationToken,
+            TaskContinuationOptions.OnlyOnRanToCompletion,
+            TaskScheduler.Default);
 
         if (!state.Settings.CheckUpdatesOnStartup)
         {
@@ -210,7 +215,7 @@ public static class AppUpdateUiHelper
 
             state.SaveAll();
             state.Log(Loc.F("App.Update.ApplyingLog", staged.ReleaseTag));
-            AppUpdateService.LaunchSelfReplaceScript(staged);
+            AppUpdateService.ApplyStagedUpdateAndRelaunch(staged, relaunch: true);
             state.SetBusy(false);
 
             Application.Current?.Shutdown();

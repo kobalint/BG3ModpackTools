@@ -10,9 +10,9 @@
     <Company>HussarStrike</Company>
     <Copyright>Copyright © 2026 HussarStrike</Copyright>
     <Description>Core library for BG3 Modpack Tools — LSPK .pak inspection, override detection, single-copy Vault switching, and BG3MM load order sync.</Description>
-    <Version>1.6.0</Version>
-    <AssemblyVersion>1.6.0.0</AssemblyVersion>
-    <FileVersion>1.6.0.0</FileVersion>
+    <Version>1.6.1</Version>
+    <AssemblyVersion>1.6.1.0</AssemblyVersion>
+    <FileVersion>1.6.1.0</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 

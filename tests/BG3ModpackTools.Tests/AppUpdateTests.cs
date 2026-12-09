@@ -28,7 +28,7 @@ internal static class AppUpdateTests
     {
         TestVersionComparison();
         await TestFetchAndCheckForUpdateWithMockHttpAsync();
-        await TestDownloadStageValidationAndScriptGenerationAsync();
+        await TestDownloadStageAndInProcessApplyAsync();
         TestStartupPreferenceCachingAndPersistence();
     }
 
@@ -105,39 +105,72 @@ internal static class AppUpdateTests
         }
     }
 
-    private static async Task TestDownloadStageValidationAndScriptGenerationAsync()
+    private static async Task TestDownloadStageAndInProcessApplyAsync()
     {
         using var sandbox = new TempSandbox();
         string appDir = Path.Combine(sandbox.Root, "100%Portable");
+        string dataDir = Path.Combine(appDir, "data");
         Directory.CreateDirectory(appDir);
-        string targetExe = Path.Combine(appDir, "BG3ModpackTools.exe");
-        await File.WriteAllBytesAsync(targetExe, "MZ_OLD_VERSION"u8.ToArray());
+        Directory.CreateDirectory(dataDir);
 
-        byte[] newExeBytes = "MZ_NEW_VERSION_PAYLOAD_1_2_0"u8.ToArray();
-        byte[] zipBytes;
-        using (var ms = new MemoryStream())
+        string targetExe = Path.Combine(appDir, "BG3ModpackTools.exe");
+        string targetAppDll = Path.Combine(appDir, "BG3ModpackTools.dll");
+        string targetCoreDll = Path.Combine(appDir, "BG3ModpackTools.Core.dll");
+        string userSettingsPath = Path.Combine(dataDir, "settings.json");
+
+        await File.WriteAllBytesAsync(targetExe, "MZ_OLD_EXE"u8.ToArray());
+        await File.WriteAllBytesAsync(targetAppDll, "MZ_OLD_APP_DLL"u8.ToArray());
+        await File.WriteAllBytesAsync(targetCoreDll, "MZ_OLD_CORE_DLL"u8.ToArray());
+        await File.WriteAllTextAsync(userSettingsPath, "{\"keep\":true}");
+
+        byte[] newExeBytes = "MZ_NEW_VERSION_EXE_1_6_1"u8.ToArray();
+        byte[] newAppDllBytes = "MZ_NEW_VERSION_APP_DLL"u8.ToArray();
+        byte[] newCoreDllBytes = "MZ_NEW_VERSION_CORE_DLL"u8.ToArray();
+        byte[] depsJsonBytes = "{\"runtimeTarget\":{}}"u8.ToArray();
+        byte[] runtimeJsonBytes = "{\"runtimeOptions\":{}}"u8.ToArray();
+
+        static byte[] BuildZip(IEnumerable<(string Name, byte[] Bytes)> entries)
         {
+            using var ms = new MemoryStream();
             using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
             {
-                ZipArchiveEntry readme = zip.CreateEntry("README.txt");
-                await using (Stream s = readme.Open())
+                foreach ((string name, byte[] bytes) in entries)
                 {
-                    await s.WriteAsync("notes"u8.ToArray());
-                }
-
-                ZipArchiveEntry exe = zip.CreateEntry("BG3ModpackTools.exe");
-                await using (Stream s = exe.Open())
-                {
-                    await s.WriteAsync(newExeBytes);
+                    ZipArchiveEntry entry = zip.CreateEntry(name);
+                    using Stream s = entry.Open();
+                    s.Write(bytes, 0, bytes.Length);
                 }
             }
 
-            zipBytes = ms.ToArray();
+            return ms.ToArray();
         }
+
+        byte[] zipBytes = BuildZip(new[]
+        {
+            ("BG3ModpackTools/README.txt", "notes"u8.ToArray()),
+            ("BG3ModpackTools/BG3ModpackTools.exe", newExeBytes),
+            ("BG3ModpackTools/BG3ModpackTools.dll", newAppDllBytes),
+            ("BG3ModpackTools/BG3ModpackTools.Core.dll", newCoreDllBytes),
+            ("BG3ModpackTools/BG3ModpackTools.deps.json", depsJsonBytes),
+            ("BG3ModpackTools/BG3ModpackTools.runtimeconfig.json", runtimeJsonBytes)
+        });
+
+        byte[] zipSlipBytes = BuildZip(new[]
+        {
+            ("../evil.exe", newExeBytes)
+        });
+
+        byte[] badInnerDllZipBytes = BuildZip(new[]
+        {
+            ("BG3ModpackTools.exe", newExeBytes),
+            ("BG3ModpackTools.Core.dll", "NOT_A_PE_DLL"u8.ToArray())
+        });
 
         string zipUrl = "https://mock.github.local/dl/BG3ModpackTools.zip";
         string exeUrl = "https://mock.github.local/dl/BG3ModpackTools.exe";
         string badUrl = "https://mock.github.local/dl/corrupt.exe";
+        string zipSlipUrl = "https://mock.github.local/dl/slip.zip";
+        string badInnerDllUrl = "https://mock.github.local/dl/baddll.zip";
 
         using var httpClient = new HttpClient(new MockHttpMessageHandler(req =>
         {
@@ -157,57 +190,52 @@ internal static class AppUpdateTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("<html>not-an-exe</html>"u8.ToArray()) };
             }
 
+            if (u == zipSlipUrl)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipSlipBytes) };
+            }
+
+            if (u == badInnerDllUrl)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(badInnerDllZipBytes) };
+            }
+
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }));
 
-        // 1. Zip download & staging
-        var releaseZip = new AppReleaseInfo("v1.2.0", "Release 1.2.0", "", "BG3ModpackTools.zip", zipUrl, zipBytes.Length, AppUpdateService.ReleasesPageUrl);
+        // 1. Multi-file ZIP download, staging isolation, in-process atomic swap, and .old cleanup
+        var releaseZip = new AppReleaseInfo("v1.6.1", "Release 1.6.1", "", "BG3ModpackTools.zip", zipUrl, zipBytes.Length, AppUpdateService.ReleasesPageUrl);
         StagedAppUpdate stagedZip = await AppUpdateService.DownloadAndStageUpdateAsync(releaseZip, targetExe, httpClient: httpClient);
-        try
-        {
-            TestAssert.True(File.Exists(stagedZip.StagedNewExePath), "Staged .new executable written next to target");
-            TestAssert.True((await File.ReadAllBytesAsync(stagedZip.StagedNewExePath)).SequenceEqual(newExeBytes), "Staged executable matches zip entry bytes");
+        TestAssert.Equal(5, stagedZip.Files.Count, "Stages all 5 runtime files (stripping wrapper folder and skipping README.txt)");
+        TestAssert.True(Directory.Exists(stagedZip.StagingDirectory), "Staging directory exists before apply");
+        TestAssert.True((await File.ReadAllBytesAsync(targetExe)).SequenceEqual("MZ_OLD_EXE"u8.ToArray()), "Target files remain untouched until apply");
 
-            string script = AppUpdateService.BuildWindowsReplaceScriptContent(4242, stagedZip);
-            TestAssert.True(script.Contains("chcp 65001 >NUL"), "Replace script configures UTF-8 codepage");
-            TestAssert.True(script.Contains("100%%Portable"), "Percent signs in paths are escaped for batch variables");
-            TestAssert.True(script.Contains("set \"PID=4242\""), "Replace script embeds target PID");
-            TestAssert.True(script.Contains("tasklist /FI \"PID eq %PID%\" /NH /FO CSV"), "Replace script polls PID exit");
-            TestAssert.True(script.Contains("move /y \"%TARGET%\" \"%OLDFILE%\""), "Replace script backs up target before swap");
-            TestAssert.True(script.Contains("start \"\" \"%TARGET%\""), "Replace script relaunches updated exe");
-        }
-        finally
-        {
-            if (Directory.Exists(stagedZip.StagingDirectory))
-            {
-                Directory.Delete(stagedZip.StagingDirectory, recursive: true);
-            }
-        }
+        AppUpdateService.ApplyStagedUpdateAndRelaunch(stagedZip, relaunch: false);
+        TestAssert.False(Directory.Exists(stagedZip.StagingDirectory), "Apply cleans up staging directory");
+        TestAssert.True((await File.ReadAllBytesAsync(targetExe)).SequenceEqual(newExeBytes), "Updated exe bytes written");
+        TestAssert.True((await File.ReadAllBytesAsync(targetAppDll)).SequenceEqual(newAppDllBytes), "Updated App dll bytes written");
+        TestAssert.True((await File.ReadAllBytesAsync(targetCoreDll)).SequenceEqual(newCoreDllBytes), "Updated Core dll bytes written");
+        TestAssert.True(File.Exists(Path.Combine(appDir, "BG3ModpackTools.deps.json")), "Updated deps.json written");
+        TestAssert.True(File.Exists(Path.Combine(appDir, "BG3ModpackTools.runtimeconfig.json")), "Updated runtimeconfig.json written");
+        TestAssert.True(File.Exists(targetExe + ".old"), "Existing exe backed up as .old during in-process swap");
+        TestAssert.True(File.Exists(targetCoreDll + ".old"), "Existing dll backed up as .old during in-process swap");
+        TestAssert.Equal("{\"keep\":true}", await File.ReadAllTextAsync(userSettingsPath), "User data/settings.json preserved untouched");
 
-        // Cleanup removes .new and .old artifacts cleanly
-        await File.WriteAllBytesAsync(targetExe + ".old", "OLD"u8.ToArray());
         AppUpdateService.CleanupStaleUpdateArtifacts(targetExe);
-        TestAssert.False(File.Exists(targetExe + ".new"), "CleanupStaleUpdateArtifacts removes .new");
-        TestAssert.False(File.Exists(targetExe + ".old"), "CleanupStaleUpdateArtifacts removes .old");
+        TestAssert.False(File.Exists(targetExe + ".old"), "CleanupStaleUpdateArtifacts removes exe .old");
+        TestAssert.False(File.Exists(targetAppDll + ".old"), "CleanupStaleUpdateArtifacts removes App dll .old");
+        TestAssert.False(File.Exists(targetCoreDll + ".old"), "CleanupStaleUpdateArtifacts removes Core dll .old");
 
-        // 2. Direct .exe download & staging
-        var releaseExe = new AppReleaseInfo("v1.2.0", "Release 1.2.0", "", "BG3ModpackTools.exe", exeUrl, newExeBytes.Length, AppUpdateService.ReleasesPageUrl);
+        // 2. Direct .exe download & in-process apply
+        var releaseExe = new AppReleaseInfo("v1.6.1", "Release 1.6.1", "", "BG3ModpackTools.exe", exeUrl, newExeBytes.Length, AppUpdateService.ReleasesPageUrl);
         StagedAppUpdate stagedExe = await AppUpdateService.DownloadAndStageUpdateAsync(releaseExe, targetExe, httpClient: httpClient);
-        try
-        {
-            TestAssert.True((await File.ReadAllBytesAsync(stagedExe.StagedNewExePath)).SequenceEqual(newExeBytes), "Direct .exe update staged with exact bytes");
-        }
-        finally
-        {
-            AppUpdateService.CleanupStaleUpdateArtifacts(targetExe);
-            if (Directory.Exists(stagedExe.StagingDirectory))
-            {
-                Directory.Delete(stagedExe.StagingDirectory, recursive: true);
-            }
-        }
+        TestAssert.Equal(1, stagedExe.Files.Count, "Direct .exe stages 1 runtime file");
+        TestAssert.True((await File.ReadAllBytesAsync(stagedExe.Files[0].StagedSourcePath)).SequenceEqual(newExeBytes), "Direct .exe staged with exact bytes");
+        AppUpdateService.ApplyStagedUpdateAndRelaunch(stagedExe, relaunch: false);
+        AppUpdateService.CleanupStaleUpdateArtifacts(targetExe);
 
-        // 3. Rejects non-PE corrupt download
-        var releaseBad = new AppReleaseInfo("v1.2.0", "Bad", "", "BG3ModpackTools.exe", badUrl, 24, AppUpdateService.ReleasesPageUrl);
+        // 3. Rejects non-PE corrupt download, zip-slip entry, and corrupted inner .dll
+        var releaseBad = new AppReleaseInfo("v1.6.1", "Bad", "", "BG3ModpackTools.exe", badUrl, 24, AppUpdateService.ReleasesPageUrl);
         bool threwInvalidPe = false;
         try
         {
@@ -218,7 +246,30 @@ internal static class AppUpdateTests
             threwInvalidPe = true;
         }
         TestAssert.True(threwInvalidPe, "Rejects non-MZ corrupt payload");
-        TestAssert.False(File.Exists(targetExe + ".new"), "Failed staging cleans up .new");
+
+        var releaseSlip = new AppReleaseInfo("v1.6.1", "Slip", "", "BG3ModpackTools.zip", zipSlipUrl, zipSlipBytes.Length, AppUpdateService.ReleasesPageUrl);
+        bool threwSlip = false;
+        try
+        {
+            await AppUpdateService.DownloadAndStageUpdateAsync(releaseSlip, targetExe, httpClient: httpClient);
+        }
+        catch (InvalidDataException)
+        {
+            threwSlip = true;
+        }
+        TestAssert.True(threwSlip, "Rejects zip-slip archive paths");
+
+        var releaseBadDll = new AppReleaseInfo("v1.6.1", "BadDll", "", "BG3ModpackTools.zip", badInnerDllUrl, badInnerDllZipBytes.Length, AppUpdateService.ReleasesPageUrl);
+        bool threwBadDll = false;
+        try
+        {
+            await AppUpdateService.DownloadAndStageUpdateAsync(releaseBadDll, targetExe, httpClient: httpClient);
+        }
+        catch (InvalidDataException)
+        {
+            threwBadDll = true;
+        }
+        TestAssert.True(threwBadDll, "Rejects zip containing non-PE inner DLL");
 
         // 4. Rejects dotnet.exe host target
         bool threwDotnet = false;

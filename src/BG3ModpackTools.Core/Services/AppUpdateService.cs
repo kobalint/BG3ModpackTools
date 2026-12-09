@@ -28,11 +28,20 @@ public sealed record AppUpdateCheckResult(
     bool UpdateAvailable);
 
 /// <summary>
+/// One validated file staged for replacement in the target application directory.
+/// </summary>
+public sealed record StagedAppUpdateFile(
+    string RelativePath,
+    string StagedSourcePath,
+    string TargetPath);
+
+/// <summary>
 /// Validated staged update payload ready for executable replacement upon app shutdown.
 /// </summary>
 public sealed record StagedAppUpdate(
+    string TargetDirectory,
     string TargetExePath,
-    string StagedNewExePath,
+    IReadOnlyList<StagedAppUpdateFile> Files,
     string StagingDirectory,
     string ReleaseTag);
 
@@ -262,14 +271,17 @@ public static class AppUpdateService
         ValidateSelfUpdateTarget(rawTarget);
         string targetExe = Path.GetFullPath(rawTarget!.Trim());
 
+        string targetDir = Path.GetDirectoryName(targetExe)
+            ?? throw new InvalidOperationException($"Cannot resolve application directory for '{targetExe}'.");
+
         if (string.IsNullOrWhiteSpace(release.DownloadUrl))
         {
             throw new InvalidOperationException($"Release '{release.TagName}' does not have a downloadable .zip or .exe asset.");
         }
 
         string stagingDir = Path.Combine(Path.GetTempPath(), $"BG3ModpackTools_Update_{Guid.NewGuid():N}");
-        string stagedNewExe = targetExe + ".new";
-        Directory.CreateDirectory(stagingDir);
+        string payloadDir = Path.Combine(stagingDir, "payload");
+        Directory.CreateDirectory(payloadDir);
 
         try
         {
@@ -291,7 +303,7 @@ public static class AppUpdateService
                 await netStream.CopyToAsync(outStream, cancellationToken).ConfigureAwait(false);
             }
 
-            string candidateExe;
+            var stagedFiles = new List<StagedAppUpdateFile>();
             bool isZip = downloadName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
                          release.DownloadUrl.Split('?', '#')[0].EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
 
@@ -301,107 +313,142 @@ public static class AppUpdateService
                 await using FileStream zipFs = new(downloadedFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
                 using var archive = new ZipArchive(zipFs, ZipArchiveMode.Read);
 
-                ZipArchiveEntry? exeEntry = archive.Entries
-                    .Where(e => !string.IsNullOrEmpty(e.Name))
-                    .OrderByDescending(e => string.Equals(Path.GetFileName(e.FullName.Replace('\\', '/')), ExecutableFileName, StringComparison.OrdinalIgnoreCase))
-                    .FirstOrDefault(e => e.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+                List<(ZipArchiveEntry Entry, string CleanPath)> fileEntries = CollectValidatedArchiveEntries(archive);
+                string? wrapperPrefix = DetectSharedWrapperFolder(fileEntries.Select(x => x.CleanPath).ToList());
 
-                if (exeEntry is null)
+                foreach ((ZipArchiveEntry entry, string cleanPath) in fileEntries)
+                {
+                    string relPath = wrapperPrefix is not null && cleanPath.StartsWith(wrapperPrefix, StringComparison.OrdinalIgnoreCase)
+                        ? cleanPath[wrapperPrefix.Length..]
+                        : cleanPath;
+
+                    // Keep only top-level runtime files (.exe, .dll, .deps.json, .runtimeconfig.json); skip docs like README.txt.
+                    if (relPath.Contains('/') || !IsAllowedRuntimePayloadFileName(relPath))
+                    {
+                        continue;
+                    }
+
+                    string extractedPath = Path.Combine(payloadDir, relPath);
+                    await using Stream entryStream = entry.Open();
+                    await using FileStream extractedFs = new(extractedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+                    await entryStream.CopyToAsync(extractedFs, cancellationToken).ConfigureAwait(false);
+                    extractedFs.Close();
+
+                    if (relPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                        relPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        VerifyWindowsPeHeader(extractedPath);
+                    }
+
+                    bool isPrimaryExe = string.Equals(relPath, ExecutableFileName, StringComparison.OrdinalIgnoreCase);
+                    stagedFiles.Add(new StagedAppUpdateFile(
+                        RelativePath: relPath,
+                        StagedSourcePath: extractedPath,
+                        TargetPath: isPrimaryExe ? targetExe : Path.Combine(targetDir, relPath)));
+                }
+
+                if (!stagedFiles.Any(f => f.RelativePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
                 {
                     throw new InvalidDataException($"Update archive '{downloadName}' did not contain an executable.");
                 }
 
-                candidateExe = Path.Combine(stagingDir, ExecutableFileName);
-                await using Stream entryStream = exeEntry.Open();
-                await using FileStream extractedFs = new(candidateExe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-                await entryStream.CopyToAsync(extractedFs, cancellationToken).ConfigureAwait(false);
+                // If the archive used a differently named .exe, still map the first .exe to targetExe.
+                if (!stagedFiles.Any(f => string.Equals(f.RelativePath, ExecutableFileName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    int exeIdx = stagedFiles.FindIndex(f => f.RelativePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+                    stagedFiles[exeIdx] = stagedFiles[exeIdx] with { TargetPath = targetExe };
+                }
             }
             else
             {
-                candidateExe = downloadedFile;
+                VerifyWindowsPeHeader(downloadedFile);
+                string stagedExePath = Path.Combine(payloadDir, Path.GetFileName(targetExe));
+                File.Copy(downloadedFile, stagedExePath, overwrite: true);
+                stagedFiles.Add(new StagedAppUpdateFile(
+                    RelativePath: Path.GetFileName(targetExe),
+                    StagedSourcePath: stagedExePath,
+                    TargetPath: targetExe));
             }
 
-            VerifyWindowsPeHeader(candidateExe);
-
-            string? targetDir = Path.GetDirectoryName(targetExe);
-            if (!string.IsNullOrEmpty(targetDir))
-            {
-                Directory.CreateDirectory(targetDir);
-            }
-
-            File.Copy(candidateExe, stagedNewExe, overwrite: true);
-            return new StagedAppUpdate(targetExe, stagedNewExe, stagingDir, release.TagName);
+            return new StagedAppUpdate(targetDir, targetExe, stagedFiles, stagingDir, release.TagName);
         }
         catch
         {
-            TryDeleteFile(stagedNewExe);
             TryDeleteDirectory(stagingDir);
             throw;
         }
     }
 
-    public static string BuildWindowsReplaceScriptContent(int processId, StagedAppUpdate staged)
+    /// <summary>
+    /// Atomically swaps staged runtime files into <paramref name="staged"/>'s target directory
+    /// in-process (renaming currently running binaries to <c>.old</c> on NTFS) and launches the updated app.
+    /// </summary>
+    public static void ApplyStagedUpdateAndRelaunch(StagedAppUpdate staged, bool relaunch = true)
     {
-        string target = EscapeBatchValue(staged.TargetExePath);
-        string newFile = EscapeBatchValue(staged.StagedNewExePath);
-        string oldFile = EscapeBatchValue(staged.TargetExePath + ".old");
-        string stageDir = EscapeBatchValue(staged.StagingDirectory);
-
-        var sb = new StringBuilder();
-        sb.AppendLine("@echo off");
-        sb.AppendLine("chcp 65001 >NUL");
-        sb.AppendLine($"set \"TARGET={target}\"");
-        sb.AppendLine($"set \"NEWFILE={newFile}\"");
-        sb.AppendLine($"set \"OLDFILE={oldFile}\"");
-        sb.AppendLine($"set \"STAGEDIR={stageDir}\"");
-        sb.AppendLine($"set \"PID={processId}\"");
-        sb.AppendLine("set /a WAIT=0");
-        sb.AppendLine(":waitloop");
-        sb.AppendLine("tasklist /FI \"PID eq %PID%\" /NH /FO CSV 2>NUL | findstr /C:\",\\\"%PID%\\\",\" >NUL");
-        sb.AppendLine("if errorlevel 1 goto replaceloop");
-        sb.AppendLine("set /a WAIT+=1");
-        sb.AppendLine("if %WAIT% GEQ 30 goto replaceloop");
-        sb.AppendLine("ping -n 2 127.0.0.1 >NUL");
-        sb.AppendLine("goto waitloop");
-        sb.AppendLine(":replaceloop");
-        sb.AppendLine("set /a TRIES=0");
-        sb.AppendLine(":tryreplace");
-        sb.AppendLine("if exist \"%OLDFILE%\" del /f /q \"%OLDFILE%\" >NUL 2>&1");
-        sb.AppendLine("if exist \"%TARGET%\" move /y \"%TARGET%\" \"%OLDFILE%\" >NUL 2>&1");
-        sb.AppendLine("if exist \"%TARGET%\" goto retrywait");
-        sb.AppendLine("move /y \"%NEWFILE%\" \"%TARGET%\" >NUL 2>&1");
-        sb.AppendLine("if not exist \"%TARGET%\" goto rollback");
-        sb.AppendLine("if exist \"%OLDFILE%\" del /f /q \"%OLDFILE%\" >NUL 2>&1");
-        sb.AppendLine("if exist \"%STAGEDIR%\" rmdir /s /q \"%STAGEDIR%\" >NUL 2>&1");
-        sb.AppendLine("start \"\" \"%TARGET%\"");
-        sb.AppendLine("goto cleanup");
-        sb.AppendLine(":rollback");
-        sb.AppendLine("if exist \"%OLDFILE%\" move /y \"%OLDFILE%\" \"%TARGET%\" >NUL 2>&1");
-        sb.AppendLine(":retrywait");
-        sb.AppendLine("set /a TRIES+=1");
-        sb.AppendLine("if %TRIES% GEQ 10 goto cleanup");
-        sb.AppendLine("ping -n 2 127.0.0.1 >NUL");
-        sb.AppendLine("goto tryreplace");
-        sb.AppendLine(":cleanup");
-        sb.AppendLine("del /f /q \"%~f0\" >NUL 2>&1");
-        return sb.ToString();
-    }
-
-    public static void LaunchSelfReplaceScript(StagedAppUpdate staged, int? processIdOverride = null)
-    {
-        int pid = processIdOverride ?? Environment.ProcessId;
-        string scriptPath = Path.Combine(Path.GetTempPath(), $"BG3ModpackTools_ApplyUpdate_{Guid.NewGuid():N}.cmd");
-        string script = BuildWindowsReplaceScriptContent(pid, staged);
-        File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-
-        Process.Start(new ProcessStartInfo
+        if (staged.Files.Count == 0)
         {
-            FileName = "cmd.exe",
-            Arguments = $"/c \"\"{scriptPath}\"\"",
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            WindowStyle = ProcessWindowStyle.Hidden
-        });
+            throw new InvalidOperationException("No update files were staged.");
+        }
+
+        foreach (StagedAppUpdateFile file in staged.Files)
+        {
+            if (!File.Exists(file.StagedSourcePath))
+            {
+                throw new FileNotFoundException($"Staged update file is missing: '{file.StagedSourcePath}'.", file.StagedSourcePath);
+            }
+        }
+
+        Directory.CreateDirectory(staged.TargetDirectory);
+
+        var swapped = new List<(string TargetPath, string? BackupPath)>();
+        try
+        {
+            foreach (StagedAppUpdateFile file in staged.Files)
+            {
+                string? backupPath = null;
+                if (File.Exists(file.TargetPath))
+                {
+                    backupPath = file.TargetPath + ".old";
+                    TryDeleteFile(backupPath);
+                    File.Move(file.TargetPath, backupPath, overwrite: true);
+                }
+
+                File.Copy(file.StagedSourcePath, file.TargetPath, overwrite: true);
+                swapped.Add((file.TargetPath, backupPath));
+            }
+        }
+        catch
+        {
+            for (int i = swapped.Count - 1; i >= 0; i--)
+            {
+                (string targetPath, string? backupPath) = swapped[i];
+                TryDeleteFile(targetPath);
+                if (!string.IsNullOrEmpty(backupPath) && File.Exists(backupPath))
+                {
+                    try
+                    {
+                        File.Move(backupPath, targetPath, overwrite: true);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            throw;
+        }
+
+        TryDeleteDirectory(staged.StagingDirectory);
+
+        if (relaunch)
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = staged.TargetExePath,
+                WorkingDirectory = staged.TargetDirectory,
+                UseShellExecute = true
+            });
+        }
     }
 
     public static void CleanupStaleUpdateArtifacts(string? targetExePathOverride = null)
@@ -417,11 +464,74 @@ public static class AppUpdateService
             string fullTarget = Path.GetFullPath(targetExe.Trim());
             TryDeleteFile(fullTarget + ".old");
             TryDeleteFile(fullTarget + ".new");
+
+            string? targetDir = Path.GetDirectoryName(fullTarget);
+            if (!string.IsNullOrEmpty(targetDir) && Directory.Exists(targetDir))
+            {
+                foreach (string pattern in new[] { "BG3ModpackTools*.old", "BG3ModpackTools*.new" })
+                {
+                    foreach (string staleFile in Directory.EnumerateFiles(targetDir, pattern, SearchOption.TopDirectoryOnly))
+                    {
+                        TryDeleteFile(staleFile);
+                    }
+                }
+            }
         }
         catch
         {
             // Never allow startup cleanup to interfere with normal launch.
         }
+    }
+
+    private static List<(ZipArchiveEntry Entry, string CleanPath)> CollectValidatedArchiveEntries(ZipArchive archive)
+    {
+        var entries = new List<(ZipArchiveEntry, string)>();
+        foreach (ZipArchiveEntry entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                continue;
+            }
+
+            string normalized = entry.FullName.Replace('\\', '/');
+            if (normalized.StartsWith('/') || normalized.StartsWith("../", StringComparison.Ordinal) ||
+                normalized.Contains("/../", StringComparison.Ordinal) ||
+                normalized.Contains(':', StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Update archive contains unsafe entry path '{entry.FullName}'.");
+            }
+
+            entries.Add((entry, normalized));
+        }
+
+        return entries;
+    }
+
+    private static string? DetectSharedWrapperFolder(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+        {
+            return null;
+        }
+
+        int slashIdx = paths[0].IndexOf('/');
+        if (slashIdx <= 0)
+        {
+            return null;
+        }
+
+        string candidatePrefix = paths[0][..(slashIdx + 1)];
+        return paths.All(p => p.StartsWith(candidatePrefix, StringComparison.OrdinalIgnoreCase))
+            ? candidatePrefix
+            : null;
+    }
+
+    private static bool IsAllowedRuntimePayloadFileName(string fileName)
+    {
+        return fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+               fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+               fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase) ||
+               fileName.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void VerifyWindowsPeHeader(string exePath)
@@ -434,8 +544,6 @@ public static class AppUpdateService
             throw new InvalidDataException($"Downloaded file '{Path.GetFileName(exePath)}' is not a valid Windows executable.");
         }
     }
-
-    private static string EscapeBatchValue(string value) => value.Replace("%", "%%");
 
     private static string? GetStringProp(JsonElement element, string propName)
     {

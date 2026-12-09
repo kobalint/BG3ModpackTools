@@ -9,7 +9,6 @@
   [![NexusMods](https://img.shields.io/badge/NexusMods-Mod%20%2327334-DA8E35)](https://www.nexusmods.com/baldursgate3/mods/27334)
   ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows)
   ![.NET](https://img.shields.io/badge/.NET-8.0%20WPF-512BD4?logo=dotnet)
-  ![Tests](https://img.shields.io/badge/Tests-11%20Suites%20Passing-22C55E)
   ![License](https://img.shields.io/badge/License-MIT-22C55E)
 </div>
 
@@ -89,7 +88,7 @@ Adapts cleanly to compact half-screen Windows Snap (`800 × 880` / `760 × 540`)
 
 ## Installation & Quick Start
 
-1. Download the latest **`BG3ModpackTools.exe`** (or `BG3ModpackTools.zip`) from [**GitHub Releases**](https://github.com/kobalint/BG3ModpackTools/releases/latest) or [**NexusMods**](https://www.nexusmods.com/baldursgate3/mods/27334) and extract it to a folder of your choice (outside your BG3 game directory, ideally on the same drive so Vault moves are instant).
+1. Download the latest **`BG3ModpackTools.zip`** from [**GitHub Releases**](https://github.com/kobalint/BG3ModpackTools/releases/latest) or [**NexusMods**](https://www.nexusmods.com/baldursgate3/mods/27334) and extract its files together into a folder of your choice (outside your BG3 game directory, ideally on the same drive so Vault moves are instant).
 2. Run `BG3ModpackTools.exe` — it auto-detects your Baldur's Gate 3 paths and load order files (optional: point to your existing BG3MM load orders folder in Settings).
 3. **Installing Mods:** Drag and drop your downloaded `.pak`, `.zip`, `.7z`, or `.rar` files directly onto the application window so the tool can record and track all installed files cleanly.
 
@@ -110,10 +109,10 @@ cd BG3ModpackTools
 # 2. Build the solution
 dotnet build BG3ModpackTools.sln -c Release
 
-# 3. Run the automated 11-suite sandbox test harness
+# 3. Run the automated sandbox tests
 dotnet run --project tests\BG3ModpackTools.Tests\BG3ModpackTools.Tests.csproj -c Release
 
-# 4. Publish the portable single-file executable to .\dist\BG3ModpackTools.exe (and .\dist\BG3ModpackTools.zip)
+# 4. Publish the portable binaries to .\dist\ (and package .\dist\BG3ModpackTools.zip)
 .\publish.ps1
 ```
 
@@ -125,7 +124,7 @@ All application state is stored locally next to `BG3ModpackTools.exe`:
 
 | Path | Description |
 | :--- | :--- |
-| `BG3ModpackTools.exe` | Portable single-file WPF executable |
+| `BG3ModpackTools.exe` | Portable WPF application launcher (with companion `BG3ModpackTools*.dll` / `.json` runtime files) |
 | `data\settings.json` | Configured BG3 & BG3MM paths, switch mode, theme, renderer, sync ports, and language (`en` default) |
 | `data\library.json` | Single-copy mod database, tracked loose file manifests, `.bg3mpm_orig` backup records, sync config, and profiles |
 | `data\pak-cache.json` | Cached LSPK metadata and file hashes for fast startup scans |
@@ -140,23 +139,6 @@ All application state is stored locally next to `BG3ModpackTools.exe`:
 2. This creates `data\languages\template_en.json` with all UI keys.
 3. Copy and rename it to a language code (for example `data\languages\de.json` or `data\languages\fr.json`), update `"code"`, `"nativeName"`, and `"englishName"` at the top, and translate the string values (keeping `{0}`, `{1}` placeholders intact).
 4. Click **Reload** in Settings — your language appears immediately in the dropdown.
-
----
-
-## Automated Test Suites
-
-The `tests\BG3ModpackTools.Tests` runner executes **11 isolated sandbox test suites** (never modifying real BG3 installations):
-- `LspkReaderTests` — LSPK v16/v18 parsing, `meta.lsx` extraction, LZ4/Zlib decompression, and override classification
-- `ArchiveImportTests` — `.zip` & `.7z` import routing, Hybrid mod packaging, zip-slip protection, load order reorder/move-to-position, and `.bg3mpm_orig` backup & uninstall restoration
-- `ProfileSwitchTests` — Zero-copy shared mod retention, multi-version mod upgrades/switching, loose `Data/` pruning, and `modsettings.lsx` sync with `.bak` backup
-- `LoadOrderReviewTests` — BG3MM JSON vs live `Mods/` vs `modsettings.lsx` auditing, `LastExported.json` / `LastOrder` parity, and Export Order to Game
-- `MultiplayerVerifyTests` — Cross-PC snapshot comparison, Whole Game Folder `GustavX` audit, and orphaned `Data\Patch*.pak` detection & backup quarantine
-- `ModpackSyncTests` — Delta publish/pull over local folders, LAN P2P transport + PIN auth, mod config selection/application, and auto-sync manifests
-- `GameProcessGuardTests` — `bg3.exe` (Vulkan) & `bg3_dx11.exe` (DX11) detection and guard blocking
-- `ProfileExportTests` — `.7z` modpack export & import including `Data\Generated\`, `Game\bin\`, and mod configs with non-destructive original file replacement
-- `ScriptExtenderTests` — Script Extender (`DWrite.dll`) detection and installation verification
-- `AppUpdateTests` — GitHub Releases API parsing, version comparison, and startup check caching
-- `LocalizationTests` — Embedded `en.json` / `hu.json` key & placeholder parity, custom language pack fallback, and settings persistence
 
 ---
 
