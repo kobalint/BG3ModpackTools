@@ -3,62 +3,67 @@
 
   # BG3 Modpack Tools
 
-  **Portable Windows modpack profile switcher, Cloud/LAN modpack syncer for Baldur's Gate 3**
+  **A single-copy modpack, loose-file, and multiplayer mod sync manager for Baldur's Gate 3**
 
   [![Release](https://img.shields.io/github/v/release/kobalint/BG3ModpackTools?color=C8433B&label=Release)](https://github.com/kobalint/BG3ModpackTools/releases/latest)
+  [![NexusMods](https://img.shields.io/badge/NexusMods-Mod%20%2327334-DA8E35)](https://www.nexusmods.com/baldursgate3/mods/27334)
   ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows)
   ![.NET](https://img.shields.io/badge/.NET-8.0%20WPF-512BD4?logo=dotnet)
   ![Tests](https://img.shields.io/badge/Tests-11%20Suites%20Passing-22C55E)
-  ![Built With](https://img.shields.io/badge/Built%20With-Vibe%20Coded-9333EA)
   ![License](https://img.shields.io/badge/License-MIT-22C55E)
 </div>
 
 ---
 
-I used Antigravity to make this application. I tested almost every parts of it because I actually created it to solve certain situations and worked perfectly for me.
+> *I really miss the profile switcher that we had in Divinity: Original Sin 2 and Baldur's Gate 3 Early Access, so I made this application.*
+
+I used **Antigravity** to make this application. I tested almost every part of it because I actually created it to solve real situations in my own campaigns, and it works great for me.
 
 ---
 
-## Why BG3 Modpack Tools?
+## Description
 
-In **Baldur's Gate 3**, simply removing a `.pak` from your active load order in **BG3ModManager** does not keep campaigns clean, synced, or multiplayer-ready:
-- **Override `.pak` files** (mods that override `Public/Shared/`, `Mods/GustavDev/`, `Video/`, or omit `meta.lsx`, such as *HighlightEverything*, *NoIntro*, *Mod Configuration Menu*, *ASTRL Lifelike*, or *Unique Tav / KAVT*) are loaded automatically whenever they sit in your `Mods` folder.
-- **Loose `Data/` and `bin/` mods** (such as *Mari's Makeup/Tattoo*, *Unique Tav* loose assets under `Data/Generated/`, *Native Mod Loader* `bink2w64.dll`, *Native Camera Tweaks*, *WASD Character Movement*, and *BG3 Script Extender*) live inside the game directory and must be parked out of the way when switching to a vanilla or co-op profile.
-- **Co-op multiplayer parity & cross-PC syncing:** Different mod `.pak` versions (even with the same filename) or leftover `Data\Patch*.pak` hotfix files from earlier patches trigger `GustavX` / mod mismatch errors in multiplayer. Sharing huge `.7z` packs manually over chat gets tedious quickly.
+If you play multiple Baldur's Gate 3 campaigns — solo runs, co-op with friends, or testing different load orders — switching modpacks quickly becomes a headache.
 
-**BG3 Modpack Tools** works alongside **BG3ModManager** `.json` load orders to switch full profiles cleanly while keeping **only one copy of each mod binary on disk** (keyed by SHA-256 content hash), syncing only changed files over Cloud/LAN, and verifying co-op setups down to every SHA-256 hash.
+In Baldur's Gate 3, simply unchecking or removing a `.pak` in a load order isn't enough when you also use:
+- **Override `.pak` mods** (mods that override `Public/Shared/`, `Mods/GustavDev/`, `Video/`, or ship without `meta.lsx`, such as *HighlightEverything*, *NoIntro*, *Mod Configuration Menu*, *ASTRL Lifelike*, or *Unique Tav / KAVT*) — the game loads them automatically as long as they sit in `Mods/`.
+- **Loose `Data/` and `bin/` mods** (such as tattoo replacers, *Mari's Makeup*, *Unique Tav* loose assets, *Native Mod Loader*, *Native Camera Tweaks*, *WASD Character Movement*, and *BG3 Script Extender*) — they live directly inside the game directory and conflict with vanilla or different co-op modpacks.
+
+I originally swapped mods manually, then wrote custom scripts to handle loose file mods. Once I had three different modpacks, maintaining those scripts became a chore, and I was wasting drive space keeping duplicate copies of the same mods across different folders.
+
+**BG3 Modpack Tools** solves all of that. It installs and manages both standard `.pak` mods and loose file mods from one place — keeping your game directory clean, backed up, and easy to sync with your co-op group.
 
 ---
 
 ## Screenshots
 
 ### Modpack Profiles & Load Order Editor (Dark Mode)
-Manage multiple modpack loadouts and mod versions across profiles, switch mod versions inline with a per-mod dropdown, reorder mods via drag-and-drop or right-click **Send to position**, click **Export Order to Game** for one-click `modsettings.lsx` & BG3ModManager `LastExported.json` sync, launch DX11/Vulkan, or install Script Extender from the sidebar.
+Manage multiple modpack loadouts and mod versions across profiles, switch mod versions inline with a per-mod dropdown, reorder mods via drag-and-drop or right-click **Send to position**, export directly to the game with **Export Order to Game**, launch DX11/Vulkan, or install Script Extender from the sidebar.
 
 ![Modpack Profiles - Dark Mode](docs/screenshots/profiles-dark.png)
 
 ### Modpack Sync & Share — Cloud, Google Drive & Direct LAN
-Publish and pull modpacks between machines or friends transferring **only changed files (SHA-256 delta)** via synced Cloud folders (Google Drive Desktop, OneDrive, SMB), direct Google Drive REST API (OAuth2 PKCE), or direct peer-to-peer LAN with automatic UDP discovery and a 6-digit PIN — with optional **Auto-publish** and selective sharing of **Mod Configs** (Script Extender JSONs, MCM settings, NativeMods configs).
+Share and sync modpacks over your local network (LAN P2P with a 6-digit PIN), synced cloud folders, or Google Drive API — transferring only changed files, with optional **Auto-publish** and selective **Mod Configs** sharing (Script Extender JSONs, MCM settings, NativeMods configs).
 
 ![Modpack Sync & Share - Dark Mode](docs/screenshots/sync-dark.png)
 
 ### Multiplayer & Co-op Verification
-Generate SHA-256 **Mods Folder** and **Active Load Order** fingerprints, export `.json` verification snapshots, compare side-by-side against a friend's snapshot, audit the whole `Game/Data` folder for `GustavX` mismatch culprits, and catch orphaned or mismatched `Data\Patch*.pak` files with one-click backup quarantine.
+Compare verification snapshots against friends to catch version/hash mismatches before launching co-op, and inspect your game directory for leftover or conflicting files — like an official BG3 update leaving behind an orphaned `Data\Patch*.pak` that causes `GustavX` errors when joining multiplayer lobbies.
 
 ![Multiplayer & Game Verify - Dark Mode](docs/screenshots/verify-dark.png)
 
 ### BG3ModManager Load Order Review & Override Audit
-Cross-check any BG3MM `.json` load order against your live `Mods` folder, Vault, and `modsettings.lsx`. Spot **Active Overrides**, **BG3MM Standalone Overrides**, **In Vault** mods, and **Unlisted Overrides** lurking in `Mods/`, restore Vault mods back into JSON order, or move unwanted overrides out in bulk.
+Cross-check any BG3MM `.json` load order against your live `Mods` folder, Vault, and `modsettings.lsx`. Spot active overrides, standalone BG3MM overrides, Vault mods, and unlisted overrides lurking in `Mods/`, and move them to the Vault one-by-one or in bulk.
 
 ![Load Order Review - Dark Mode](docs/screenshots/review-dark.png)
 
 ### Single-Copy Mod Library (Light Mode)
-Every unique `.pak` version, loose `Data/` mod, and `Game/bin/` plugin is tracked by SHA-256 content hash — distinguishing variants that share the same filename and UUID (such as multiple versions of *Hemowalker* or *KAVT* vs original `unique_tav.pak`), with right-click **Open Mod Location in Explorer**.
+Every `.pak` version, loose `Data/` mod, and `Game/bin/` plugin is tracked once in a central library — even distinguishing multiple versions or variants that share the exact same filename and UUID.
 
 ![Mod Library - Light Mode](docs/screenshots/library-light.png)
 
 ### Responsive / Half-Screen Layout
-Adapts cleanly down to compact half-screen Windows Snap (`800 × 880` / `760 × 540`), converting the left rail into a horizontal navigation bar, compact quick-action strip, and vertically stacked Profiles workspace.
+Adapts cleanly to compact half-screen Windows Snap (`800 × 880` / `760 × 540`), converting the left rail into a horizontal navigation bar, compact quick-action strip, and stacked Profiles workspace.
 
 <div align="center">
   <img src="docs/screenshots/narrow-responsive.png" width="700" alt="Compact Responsive Layout" />
@@ -66,57 +71,36 @@ Adapts cleanly down to compact half-screen Windows Snap (`800 × 880` / `760 × 
 
 ---
 
-## Key Features
+## Main Features
 
-- **Single-Copy Mod Library, Multi-Version Profiles & Vault (`Mods-off` Storage)**
-  - Deduplicates mods by **SHA-256 content hash** so mods shared across multiple profiles stay on disk only once and remain untouched in place when switching profiles.
-  - Supports **multiple versions of the same mod** across different profiles with automatic profile upgrade adoption when a newer `.pak` version replaces an older one locally, plus an **inline Version dropdown** inside Profiles to switch versions per profile.
-  - Parks inactive `.pak`, loose `Data/`, and `Game/bin/` files inside a portable `Vault/` directory (instant atomic rename on the same drive, or verified copy + delete across drives).
-
-- **Modpack Sync & Share (Cloud Folders, Google Drive API & Direct LAN)**
-  - Syncs only new/changed files (SHA-256 delta) across **Local Synced Folders** (Google Drive Desktop, OneDrive, SMB), **Direct Google Drive REST API** (OAuth2 PKCE), and **Direct Local Network (LAN P2P)** with UDP beacon discovery + 6-digit PIN authentication.
-  - Supports **Host / Client** roles, optional **Auto-upload changes (3s debounce)** on Hosts, full preview before transferring, and optional inclusion of `Data\Generated/`, `bin\NativeMods`, and **Mod Configs** (with a client-side choice on whether to overwrite local config files).
-
-- **Multiplayer & Co-op Verification + `Data\Patch*.pak` Audit**
-  - Computes SHA-256 hashes for every `.pak` in `Mods/`, builds **Mods** and **Active Load Order** fingerprints, exports shareable verification snapshots (`.json`), and compares two PCs side-by-side (`MATCH`, `HASH DIFF`, `ORDER DIFF`, `LOCAL ONLY`, `REMOTE ONLY`).
-  - Performs a **Whole Game Folder (`GustavX`) Audit** and flags **orphaned or mismatched `Data\Patch*.pak` files** as `#1 Priority` with one-click quarantine to a backup folder.
-
-- **BG3MM Load Order Editor, "Send to Position" & One-Click Export to Game**
-  - Single/multi-row drag-and-drop load order editing (`Ctrl+Up`/`Ctrl+Down`, buttons, or right-click **Send to position: [  ]** to jump directly to any 1-based slot) while keeping linked loose `Data/` and `Game/bin/` mods attached.
-  - Keeps linked BG3ModManager `.json` files, `modsettings.lsx` (with `.bak` backups), BG3MM `Orders\LastExported.json`, and `Data\settings.json` (`LastOrder`) synchronized, plus a dedicated **Export Order to Game** button.
-  - Safeguards inactive profile edits from overwriting the active `modsettings.lsx`, includes right-click **Open Mod Location in Explorer**, and uses single-click checkboxes across selection dialogs.
-
-- **Pure C# LSPK (`.pak`) v15 / v16 / v18 Inspector & Override Detector**
-  - Parses `.pak` headers, LZ4/Zlib file tables, and embedded `meta.lsx` directly with zero native DLL dependencies.
-  - Automatically distinguishes **Standard** mods, **Merged Overrides**, and **Standalone BG3MM Overrides**, while ignoring harmless custom icon packs under `Public/Game/GUI/Assets/...`.
-
-- **Drag & Drop Mod Installer & Full `.7z` Modpack Archive Export / Import**
-  - Drop `.zip`, `.7z`, `.rar`, `.pak`, or folders onto the window to auto-route `.pak`s to `Mods/`, `Generated`/`Public`/`Localization`/`Video` to `Data/`, and `bin`/`NativeMods` to `Game/`, with Hybrid packaging support and repair on re-import.
-  - Export/import complete self-contained `.7z` modpack archives (including `.pak`s, loose mods, `Data/Generated/`, `Game/bin/`, optional **Mod Configs**, BG3MM `.json`, and `profile_manifest.json`).
-
-- **Built-in Script Extender Installer, Game Launcher & Self-Updater**
-  - Install/verify BG3 Script Extender (`DWrite.dll`), launch Baldur's Gate 3 in **DirectX 11 (`bg3_dx11.exe`)** or **Vulkan (`bg3.exe`)**, and check for or apply app updates directly from GitHub Releases.
-
-- **Non-Destructive Backups (`.bg3mpm_orig`), Game Process Guard & Custom Themes/Languages**
-  - Original vanilla/game files replaced by mods are renamed in place to `*.bg3mpm_orig` and restored byte-for-byte when moved to the Vault or uninstalled.
-  - Real-time **BG3 Running Guard** monitors `bg3.exe` and `bg3_dx11.exe` before mutating active files or load orders.
-  - Live switchable **Dark** & **Light** themes (including custom themed scrollbars, context menus, and dialogs) and **English (`en`)** + **Hungarian (`hu`)** UI with JSON language template export.
+- **Full `.pak` & Loose File Management:** Install and track both standard `.pak` mods and loose file mods (WASD, Native Camera Tweaks, tattoo replacers, etc.) simply by dragging and dropping downloaded `.pak`, `.zip`, `.7z`, `.rar`, or folder archives into the app window.
+- **Automatic Original File Backups (`.bg3mpm_orig`):** Safely backs up original game files before loose file mods overwrite them, and restores them byte-for-byte when you deactivate or uninstall the mod.
+- **Single-Copy Mod Vault:** Stores inactive mods in a central Vault and manages everything from a single copy — no more duplicating the same mod across multiple load orders. Shared mods stay untouched when switching profiles.
+- **Multi-Version Support:** Keep and manage multiple versions of the same mod side by side for different campaigns, with an inline version dropdown inside Profiles and automatic upgrade detection when a newer version replaces an older active mod.
+- **BG3MM Compatible:** Works seamlessly alongside BG3 Mod Manager — link your BG3MM load order, reorder mods with drag-and-drop or right-click **Send to position**, click **Export Order to Game** for one-click `modsettings.lsx` & `LastExported.json` sync, or press `F5` in BG3MM to refresh.
+- **Multiplayer Sync (LAN & Google Drive):** Share and sync modpacks over your local network (LAN P2P) or via Google Drive / synced cloud folders so you don't have to manually copy files to your friends' PCs after every load order tweak. Optionally include mod config files too.
+- **Game File Inspector (`GustavX` Error Troubleshooting):** Inspect your game directory and compare snapshots with co-op partners to spot leftover or conflicting files — like a stray `hotfix.pak` / `Patch*.pak` blocking you from joining multiplayer lobbies — with one-click backup quarantine.
+- **Full `.7z` Modpack Export & Import:** Bundle any profile (including `.pak`s, loose `Data/Generated` assets, `Game/bin` mods, optional mod configs, and load order JSON) into a single `.7z` archive for easy sharing.
+- **Built-in Script Extender Installer & Quick Launcher:** Quickly download and install Norbyte's BG3 Script Extender directly from the app, launch Baldur's Gate 3 (DX11 or Vulkan), and check for app updates from GitHub Releases.
+- **Dark & Light Themes + English / Hungarian UI:** Live switchable Dark and Light themes, plus built-in English (`en`) and Hungarian (`hu`) localizations with JSON language pack export.
+- **Running-Game Safety Guard:** Detects `bg3.exe` and `bg3_dx11.exe` in real time to prevent load order or file mutations while Baldur's Gate 3 is running.
 
 ---
 
-## Download & Quick Start
+## Installation & Quick Start
 
-### Option 1 — Download Pre-Built Portable Release (Recommended)
-1. Download the latest **`BG3ModpackTools.exe`** (or `BG3ModpackTools.zip`) from [**GitHub Releases**](https://github.com/kobalint/BG3ModpackTools/releases/latest).
-2. Place `BG3ModpackTools.exe` in its own portable folder (ideally on the **same drive** as Baldur's Gate 3 so Vault moves are instant atomic renames) and launch it.
-3. On first launch it auto-detects your BG3 `Mods`, `Game`, `Data`, `modsettings.lsx`, and BG3ModManager `Orders` directories.
+1. Download the latest **`BG3ModpackTools.exe`** (or `BG3ModpackTools.zip`) from [**GitHub Releases**](https://github.com/kobalint/BG3ModpackTools/releases/latest) or [**NexusMods**](https://www.nexusmods.com/baldursgate3/mods/27334) and extract it to a folder of your choice (outside your BG3 game directory, ideally on the same drive so Vault moves are instant).
+2. Run `BG3ModpackTools.exe` — it auto-detects your Baldur's Gate 3 paths and load order files (optional: point to your existing BG3MM load orders folder in Settings).
+3. **Installing Mods:** Drag and drop your downloaded `.pak`, `.zip`, `.7z`, or `.rar` files directly onto the application window so the tool can record and track all installed files cleanly.
+
+> **Tip:** For loose file tracking and clean profile switching to work properly, make sure to install your mods through BG3 Modpack Tools so it can record their files.
 
 ### Requirements
 - **OS:** Windows 10 or Windows 11 (x64)
 - **Runtime:** [.NET 8.0 Windows Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
-- **7-Zip (Recommended):** [7-Zip](https://www.7-zip.org/) (`C:\Program Files\7-Zip\7z.exe`) for `.7z` / `.rar` archive extraction and `.7z` modpack profile exports.
+- **7-Zip (Optional / Recommended):** [7-Zip](https://www.7-zip.org/) (`C:\Program Files\7-Zip\7z.exe`) for `.7z` / `.rar` archive extraction and `.7z` modpack profile exports.
 
-### Option 2 — Build & Publish From Source
+### Building From Source
 
 ```powershell
 # 1. Clone the repository
@@ -144,7 +128,7 @@ All application state is stored locally next to `BG3ModpackTools.exe`:
 | `BG3ModpackTools.exe` | Portable single-file WPF executable |
 | `data\settings.json` | Configured BG3 & BG3MM paths, switch mode, theme, renderer, sync ports, and language (`en` default) |
 | `data\library.json` | Single-copy mod database, tracked loose file manifests, `.bg3mpm_orig` backup records, sync config, and profiles |
-| `data\pak-cache.json` | Cached LSPK metadata and SHA-256 hashes for fast startup scans |
+| `data\pak-cache.json` | Cached LSPK metadata and file hashes for fast startup scans |
 | `data\languages\*.json` | Optional drop-in custom/community translation files |
 | `Vault\` | Default single-copy `mods-off` storage (`Vault\paks\`, `Vault\data\`, `Vault\game\`, `Vault\_backups\`) |
 
@@ -166,13 +150,20 @@ The `tests\BG3ModpackTools.Tests` runner executes **11 isolated sandbox test sui
 - `ArchiveImportTests` — `.zip` & `.7z` import routing, Hybrid mod packaging, zip-slip protection, load order reorder/move-to-position, and `.bg3mpm_orig` backup & uninstall restoration
 - `ProfileSwitchTests` — Zero-copy shared mod retention, multi-version mod upgrades/switching, loose `Data/` pruning, and `modsettings.lsx` sync with `.bak` backup
 - `LoadOrderReviewTests` — BG3MM JSON vs live `Mods/` vs `modsettings.lsx` auditing, `LastExported.json` / `LastOrder` parity, and Export Order to Game
-- `MultiplayerVerifyTests` — Cross-PC SHA-256 snapshot comparison, Whole Game Folder `GustavX` audit, and orphaned `Data\Patch*.pak` detection & backup quarantine
-- `ModpackSyncTests` — Delta publish/pull over local folders, LAN P2P transport + PIN auth, mod config selection/application, and auto-sync manifest hashing
+- `MultiplayerVerifyTests` — Cross-PC snapshot comparison, Whole Game Folder `GustavX` audit, and orphaned `Data\Patch*.pak` detection & backup quarantine
+- `ModpackSyncTests` — Delta publish/pull over local folders, LAN P2P transport + PIN auth, mod config selection/application, and auto-sync manifests
 - `GameProcessGuardTests` — `bg3.exe` (Vulkan) & `bg3_dx11.exe` (DX11) detection and guard blocking
 - `ProfileExportTests` — `.7z` modpack export & import including `Data\Generated\`, `Game\bin\`, and mod configs with non-destructive original file replacement
 - `ScriptExtenderTests` — Script Extender (`DWrite.dll`) detection and installation verification
 - `AppUpdateTests` — GitHub Releases API parsing, version comparison, and startup check caching
 - `LocalizationTests` — Embedded `en.json` / `hu.json` key & placeholder parity, custom language pack fallback, and settings persistence
+
+---
+
+## Shout Outs
+
+- **LaughingLeader** for creating [BG3 Mod Manager](https://github.com/LaughingLeader/BG3ModManager).
+- **Norbyte** for the [BG3 Script Extender](https://github.com/Norbyte/bg3se).
 
 ---
 
