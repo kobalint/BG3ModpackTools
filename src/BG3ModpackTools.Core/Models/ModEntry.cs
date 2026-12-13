@@ -67,9 +67,27 @@ public sealed class ReplacedOriginalFileRecord
     public TrackedFileTarget Target { get; set; }
     public string RelativePath { get; set; } = string.Empty;
     public string BackupRelativePath { get; set; } = string.Empty;
+    public string? VaultOriginalRelativePath { get; set; }
     public long FileSizeBytes { get; set; }
     public string Sha256 { get; set; } = string.Empty;
     public bool IsCurrentlyRestored { get; set; }
+}
+
+/// <summary>
+/// Canonical verified vanilla game original stored in Vault\_originals\ so repeated mod installs
+/// or upgrades never overwrite or lose the true unmodded game file.
+/// </summary>
+public sealed class CanonicalOriginalFileRecord
+{
+    public TrackedFileTarget Target { get; set; }
+    public string RelativePath { get; set; } = string.Empty;
+    public string VaultRelativePath { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public string? PeCompany { get; set; }
+    public string? PeProduct { get; set; }
+    public string? PeVersion { get; set; }
+    public DateTime CapturedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>
@@ -80,6 +98,7 @@ public sealed class ModEntry
     public string Id { get; set; } = string.Empty;
     public ModKind Kind { get; set; }
     public string DisplayName { get; set; } = string.Empty;
+    public string? MetaName { get; set; }
     public string? Uuid { get; set; }
     public string? FolderName { get; set; }
     public string? Author { get; set; }
@@ -87,6 +106,7 @@ public sealed class ModEntry
     public string? VersionString { get; set; }
     public string? Md5 { get; set; }
     public string? PublishHandle { get; set; }
+    public List<string> DependencyUuids { get; set; } = new();
 
     public string? PakFileName { get; set; }
     public string? PakSha256 { get; set; }

@@ -8,6 +8,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -79,8 +80,58 @@
             </Border>
         </UniformGrid>
 
+        <!-- Game/bin Health & Unassigned Loose Mod Banners -->
+        <StackPanel Grid.Row="2">
+            <Border x:Name="GameBinRepairBanner"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource BrushBadgeCrimsonBg}"
+                    BorderBrush="{DynamicResource BrushCrimson}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="12,8"
+                    Margin="0,0,0,8">
+                <DockPanel LastChildFill="True">
+                    <Button x:Name="RepairGameBinButton"
+                            DockPanel.Dock="Right"
+                            Style="{StaticResource AccentButton}"
+                            Content="{helpers:Loc GameBin.RepairBanner.Button}"
+                            Click="OnRepairGameBinModsClick"
+                            VerticalAlignment="Center"
+                            Margin="12,0,0,0" />
+                    <StackPanel>
+                        <TextBlock x:Name="GameBinRepairTitle" FontWeight="Bold" Foreground="{DynamicResource BrushCrimson}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="GameBinRepairDesc" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Border x:Name="UnassignedGameBinBanner"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource BrushBadgeAmberBg}"
+                    BorderBrush="{DynamicResource BrushAmber}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="12,8"
+                    Margin="0,0,0,8">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button Content="{helpers:Loc GameBin.UnassignedBanner.AddToProfile}"
+                                Click="OnAddUnassignedGameModsToProfileClick"
+                                Margin="0,0,6,0" />
+                        <Button Content="{helpers:Loc GameBin.UnassignedBanner.MoveToVault}"
+                                Style="{StaticResource AccentButton}"
+                                Click="OnMoveUnassignedGameModsToVaultClick" />
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock x:Name="UnassignedGameBinTitle" FontWeight="Bold" Foreground="{DynamicResource BrushAmber}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="UnassignedGameBinDesc" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+
         <!-- Search & Filter Bar -->
-        <Grid Grid.Row="2" Margin="0,0,0,8">
+        <Grid Grid.Row="3" Margin="0,0,0,8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -102,7 +153,7 @@
 
         <!-- Library Grid -->
         <DataGrid x:Name="LibraryGrid"
-                  Grid.Row="3"
+                  Grid.Row="4"
                   IsReadOnly="True"
                   SelectionMode="Extended"
                   SelectionChanged="OnGridSelectionChanged"
@@ -155,7 +206,7 @@
         </DataGrid>
 
         <!-- Row Actions -->
-        <DockPanel Grid.Row="4" Margin="0,10,0,0">
+        <DockPanel Grid.Row="5" Margin="0,10,0,0">
             <Button x:Name="DeleteModButton"
                     DockPanel.Dock="Right"
                     VerticalAlignment="Top"

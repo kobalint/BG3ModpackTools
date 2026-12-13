@@ -517,7 +517,7 @@ public static class ProfileSwitchService
             {
                 if (action.ActionType == SwitchActionType.MoveToVault && action.ModId is not null && modById.TryGetValue(action.ModId, out ModEntry? existingMod))
                 {
-                    ModLibraryService.MoveModToVault(existingMod, settings);
+                    ModLibraryService.MoveModToVault(existingMod, settings, db);
                     result.MovedToVaultCount++;
                     result.LogLines.Add($"-> Vault: {existingMod.DisplayName}");
                 }
@@ -537,7 +537,7 @@ public static class ProfileSwitchService
                         modById[adoptedMod.Id] = adoptedMod;
                     }
 
-                    ModLibraryService.MoveModToVault(adoptedMod, settings);
+                    ModLibraryService.MoveModToVault(adoptedMod, settings, db);
                     result.MovedToVaultCount++;
                     result.LogLines.Add($"-> Adopted & Vault: {adoptedMod.DisplayName}");
                 }
@@ -572,7 +572,7 @@ public static class ProfileSwitchService
             {
                 if (action.ModId is not null && modById.TryGetValue(action.ModId, out ModEntry? mod))
                 {
-                    ModLibraryService.ActivateModFromVault(mod, settings);
+                    ModLibraryService.ActivateModFromVault(mod, settings, db);
                     result.ActivatedCount++;
                     result.LogLines.Add($"<- Active: {mod.DisplayName}");
                 }
@@ -599,7 +599,8 @@ public static class ProfileSwitchService
                     settings,
                     db,
                     writeLinkedJson: true,
-                    writeModSettingsLsxIfActive: true);
+                    writeModSettingsLsxIfActive: true,
+                    cache: cache);
                 if (sync.LsxWritten)
                 {
                     result.LogLines.Add($"Synced modsettings.lsx ({sync.LsxEntryCount} XML entries).");

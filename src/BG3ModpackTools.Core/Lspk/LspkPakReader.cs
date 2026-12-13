@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml.Linq;
 using BG3ModpackTools.Core.Models;
+using BG3ModpackTools.Core.Services;
 
 namespace BG3ModpackTools.Core.Lspk;
 
@@ -503,6 +504,45 @@ public static class LspkPakReader
                 {
                     info.Version64 = pv;
                     info.VersionString = FormatVersion64(pv);
+                }
+            }
+        }
+
+        XElement? dependenciesNode = doc.Descendants("node")
+            .FirstOrDefault(n => string.Equals((string?)n.Attribute("id"), "Dependencies", StringComparison.OrdinalIgnoreCase));
+        if (dependenciesNode is not null)
+        {
+            var seenDeps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (XElement depNode in dependenciesNode.Descendants("node"))
+            {
+                if (!string.Equals((string?)depNode.Attribute("id"), "ModuleShortDesc", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string? depUuid = null;
+                string? depFolder = null;
+                foreach (XElement attr in depNode.Elements("attribute"))
+                {
+                    string? attrId = (string?)attr.Attribute("id");
+                    string? attrVal = (string?)attr.Attribute("value");
+                    if (string.Equals(attrId, "UUID", StringComparison.OrdinalIgnoreCase))
+                    {
+                        depUuid = attrVal?.Trim();
+                    }
+                    else if (string.Equals(attrId, "Folder", StringComparison.OrdinalIgnoreCase))
+                    {
+                        depFolder = attrVal?.Trim();
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(depUuid) &&
+                    Guid.TryParse(depUuid, out _) &&
+                    !Bg3LoadOrderService.IsBaseGameModule(depUuid, depFolder) &&
+                    !string.Equals(depUuid, info.Uuid?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                    seenDeps.Add(depUuid))
+                {
+                    info.DependencyUuids.Add(depUuid);
                 }
             }
         }

@@ -52,6 +52,7 @@ public sealed class PakInfo
     public OverrideKind OverrideKind { get; set; } = OverrideKind.None;
     public List<string> OverrideReasons { get; set; } = new();
     public bool HasGeneratedSharedAssets { get; set; }
+    public List<string> DependencyUuids { get; set; } = new();
     public List<string> InternalFilePaths { get; set; } = new();
     public string? ParseError { get; set; }
 }

@@ -228,7 +228,25 @@ public partial class ProfilesView : UserControl
         _suppressSelectionChanged = false;
 
         RefreshSelectedProfileDetails(modMap);
+        GameBinUiHelper.UpdateBanners(
+            _state,
+            GameBinRepairBanner,
+            GameBinRepairTitle,
+            GameBinRepairDesc,
+            RepairGameBinButton,
+            UnassignedGameBinBanner,
+            UnassignedGameBinTitle,
+            UnassignedGameBinDesc);
     }
+
+    private void OnRepairGameBinModsClick(object sender, RoutedEventArgs e)
+        => GameBinUiHelper.RepairDamagedInteractive(_state, Window.GetWindow(this));
+
+    private void OnMoveUnassignedGameModsToVaultClick(object sender, RoutedEventArgs e)
+        => GameBinUiHelper.MoveUnassignedToVaultInteractive(_state, Window.GetWindow(this));
+
+    private void OnAddUnassignedGameModsToProfileClick(object sender, RoutedEventArgs e)
+        => GameBinUiHelper.AddUnassignedToProfileInteractive(_state, Window.GetWindow(this));
 
     private ModProfile? GetSelectedProfile()
     {
@@ -858,7 +876,8 @@ public partial class ProfilesView : UserControl
                             _state.Settings,
                             _state.Db,
                             writeLinkedJson: false,
-                            writeModSettingsLsxIfActive: true);
+                            writeModSettingsLsxIfActive: true,
+                            cache: _state.Cache);
                     }
                     catch (Exception ex)
                     {
@@ -932,7 +951,8 @@ public partial class ProfilesView : UserControl
                 profile,
                 _state.Settings,
                 _state.Db,
-                allowEmptyOrder: allowEmpty);
+                allowEmptyOrder: allowEmpty,
+                cache: _state.Cache);
 
             if (res.BlockedAllModsInactive)
             {
@@ -961,12 +981,40 @@ public partial class ProfilesView : UserControl
                 msg += "\n" + Loc.F("Profiles.ExportToGame.Bg3MmSyncedNoteFormat", res.Sync.Bg3MmLastOrderName);
             }
 
+            if (res.Sync is { RefreshedPakMetadataCount: > 0 })
+            {
+                msg += "\n" + Loc.F("Profiles.ExportToGame.RefreshedPaksNoteFormat", res.Sync.RefreshedPakMetadataCount);
+            }
+
+            if (res.Sync is { DeletedModCrashSanityCheck: true })
+            {
+                msg += "\n" + Loc.T("Profiles.ExportToGame.SanityClearedNote");
+            }
+
+            if (res.Sync?.AutoAddedDependencies is { Count: > 0 } autoDeps)
+            {
+                msg += "\n" + Loc.F("Profiles.ExportToGame.AutoDepsNoteFormat", autoDeps.Count, string.Join(", ", autoDeps));
+            }
+
+            if (res.Sync?.MissingDependencies is { Count: > 0 } missingDeps)
+            {
+                msg += "\n" + Loc.F("Profiles.ExportToGame.MissingDepsWarnFormat", string.Join(", ", missingDeps));
+            }
+
+            if (res.Sync?.ModsSubfolderWarnings is { Count: > 0 } subfolderWarns)
+            {
+                msg += "\n" + Loc.F("Profiles.ExportToGame.SubfoldersWarnFormat", string.Join(", ", subfolderWarns));
+            }
+
+            bool hasWarnings = (res.Sync?.MissingDependencies?.Count ?? 0) > 0 ||
+                               (res.Sync?.ModsSubfolderWarnings?.Count ?? 0) > 0;
+
             MessageBox.Show(
                 Window.GetWindow(this),
                 msg,
                 Loc.T("Profiles.ExportToGame.SuccessTitle"),
                 MessageBoxButton.OK,
-                MessageBoxImage.Information);
+                hasWarnings ? MessageBoxImage.Warning : MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
@@ -1427,7 +1475,8 @@ public partial class ProfilesView : UserControl
                 writeLinkedJson: true,
                 writeModSettingsLsxIfActive: true,
                 onlyActiveModsInJson: onlyActiveModsInJson,
-                forceWriteModSettingsLsx: forceWriteModSettingsLsx);
+                forceWriteModSettingsLsx: forceWriteModSettingsLsx,
+                cache: _state.Cache);
         }
         catch (Exception ex)
         {
@@ -1472,6 +1521,22 @@ public partial class ProfilesView : UserControl
         else if (sync.LsxWritten)
         {
             _state.Log(Loc.F("Profiles.LoadOrderSync.LsxOnlyLog", sync.LsxEntryCount));
+        }
+
+        if (sync.RefreshedPakMetadataCount > 0 ||
+            sync.DeletedModCrashSanityCheck ||
+            (sync.AutoAddedDependencies?.Count ?? 0) > 0)
+        {
+            _state.Log(Loc.F(
+                "Profiles.LoadOrderSync.ExtrasLogFormat",
+                sync.RefreshedPakMetadataCount,
+                sync.DeletedModCrashSanityCheck,
+                sync.AutoAddedDependencies?.Count ?? 0));
+        }
+
+        if (sync.ModsSubfolderWarnings is { Count: > 0 } subfolderWarnings)
+        {
+            _state.Log(Loc.F("Profiles.ExportToGame.SubfoldersWarnFormat", string.Join(", ", subfolderWarnings)));
         }
     }
 
@@ -2116,14 +2181,14 @@ public partial class ProfilesView : UserControl
                     return;
                 }
 
-                ModLibraryService.ActivateModFromVault(mod, _state.Settings);
+                ModLibraryService.ActivateModFromVault(mod, _state.Settings, _state.Db);
                 actionLog = Loc.F("Profiles.VaultMove.ActivatedLog", mod.DisplayName);
                 movedOrActivated = true;
                 activated = true;
             }
             else if (mod.Location is ModLocation.Active or ModLocation.Partial)
             {
-                ModLibraryService.MoveModToVault(mod, _state.Settings);
+                ModLibraryService.MoveModToVault(mod, _state.Settings, _state.Db);
                 actionLog = Loc.F("Profiles.VaultMove.MovedLog", mod.DisplayName);
                 movedOrActivated = true;
             }
@@ -2152,7 +2217,8 @@ public partial class ProfilesView : UserControl
                         writeLinkedJson: true,
                         writeModSettingsLsxIfActive: isProfileActive,
                         onlyActiveModsInJson: isProfileActive,
-                        forceWriteModSettingsLsx: isProfileActive);
+                        forceWriteModSettingsLsx: isProfileActive,
+                        cache: _state.Cache);
                 }
                 catch (Exception ex)
                 {

@@ -22,8 +22,33 @@ internal static class TestPakBuilder
         string uuid,
         string folder,
         string version64 = "36028797018963968",
-        string author = "Tester")
+        string author = "Tester",
+        string md5 = "",
+        string publishHandle = "0",
+        IEnumerable<(string Uuid, string Name, string Folder, string Version64)>? dependencies = null)
     {
+        var depsSb = new StringBuilder();
+        var depList = dependencies?.ToList();
+        if (depList is { Count: > 0 })
+        {
+            depsSb.AppendLine("        <node id=\"Dependencies\">");
+            depsSb.AppendLine("          <children>");
+            foreach ((string dUuid, string dName, string dFolder, string dVer) in depList)
+            {
+                depsSb.AppendLine("            <node id=\"ModuleShortDesc\">");
+                depsSb.AppendLine($"              <attribute id=\"Folder\" type=\"LSString\" value=\"{System.Security.SecurityElement.Escape(dFolder)}\" />");
+                depsSb.AppendLine("              <attribute id=\"MD5\" type=\"LSString\" value=\"\" />");
+                depsSb.AppendLine($"              <attribute id=\"Name\" type=\"LSString\" value=\"{System.Security.SecurityElement.Escape(dName)}\" />");
+                depsSb.AppendLine("              <attribute id=\"PublishHandle\" type=\"uint64\" value=\"0\" />");
+                depsSb.AppendLine($"              <attribute id=\"UUID\" type=\"FixedString\" value=\"{System.Security.SecurityElement.Escape(dUuid)}\" />");
+                depsSb.AppendLine($"              <attribute id=\"Version64\" type=\"int64\" value=\"{dVer}\" />");
+                depsSb.AppendLine("            </node>");
+            }
+
+            depsSb.AppendLine("          </children>");
+            depsSb.AppendLine("        </node>");
+        }
+
         return $"""
             <?xml version="1.0" encoding="UTF-8"?>
             <save>
@@ -31,12 +56,12 @@ internal static class TestPakBuilder
               <region id="Config">
                 <node id="root">
                   <children>
-                    <node id="ModuleInfo">
+            {depsSb}        <node id="ModuleInfo">
                       <attribute id="Author" type="LSString" value="{System.Security.SecurityElement.Escape(author)}" />
                       <attribute id="Folder" type="LSString" value="{System.Security.SecurityElement.Escape(folder)}" />
-                      <attribute id="MD5" type="LSString" value="" />
+                      <attribute id="MD5" type="LSString" value="{System.Security.SecurityElement.Escape(md5)}" />
                       <attribute id="Name" type="LSString" value="{System.Security.SecurityElement.Escape(name)}" />
-                      <attribute id="PublishHandle" type="uint64" value="0" />
+                      <attribute id="PublishHandle" type="uint64" value="{System.Security.SecurityElement.Escape(publishHandle)}" />
                       <attribute id="UUID" type="FixedString" value="{System.Security.SecurityElement.Escape(uuid)}" />
                       <attribute id="Version64" type="int64" value="{version64}" />
                     </node>

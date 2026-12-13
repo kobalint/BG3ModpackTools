@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using BG3ModpackTools.Core.Lspk;
@@ -36,9 +38,17 @@ public sealed record Bg3MmOrderSyncOutcome(
 /// <summary>
 /// Reads and writes BG3ModManager load order JSON files and Baldur's Gate 3 modsettings.lsx files.
 /// </summary>
-public static class Bg3LoadOrderService
+public static partial class Bg3LoadOrderService
 {
     private const string DefaultModVersion64 = "36028797018963968"; // 1.0.0.0
+    private const string Patch8GustavXMd5 = "ef3fcba3f3684b3088ad1f9874d4957c";
+    private const string Patch8GustavXVersion64 = "145241946983300916";
+
+    [GeneratedRegex(@"^Patch(?<patch>\d+)(?:_Hot[Ff]ix(?<hf>\d+))?\.pak$", RegexOptions.IgnoreCase)]
+    private static partial Regex PatchPakRegex();
+
+    private static readonly ConcurrentDictionary<string, (long Size, long Ticks, ModuleMetaSummary? Summary)> LiveCampaignCache =
+        new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -293,10 +303,16 @@ public static class Bg3LoadOrderService
     }
 
     /// <summary>
-    /// Updates modsettings.lsx with the supplied ordered mods while creating a .bak backup first
-    /// and matching BG3ModManager's exact XML formatting, campaign module node, and UTF-8 (no BOM) output.
+    /// Updates modsettings.lsx with the supplied ordered mods while clearing ModCrashSanityCheck,
+    /// creating a .bak backup, resolving live campaign metadata from Data/, and matching BG3ModManager's
+    /// exact XML formatting and UTF-8 (no BOM) in-place write.
     /// </summary>
-    public static void WriteModSettingsLsx(string lsxPath, IEnumerable<ModEntry> orderedMods)
+    public static void WriteModSettingsLsx(
+        string lsxPath,
+        IEnumerable<ModEntry> orderedMods,
+        string? dataFolder = null,
+        bool deleteModCrashSanityCheck = true,
+        bool syncLauncherPreferences = true)
     {
         GameProcessGuard.EnsureGameNotRunning("updating BG3 modsettings.lsx");
 
@@ -311,6 +327,11 @@ public static class Bg3LoadOrderService
             Directory.CreateDirectory(dir);
         }
 
+        if (deleteModCrashSanityCheck)
+        {
+            DeleteModCrashSanityCheck(lsxPath);
+        }
+
         XDocument? existingDoc = null;
         if (File.Exists(lsxPath))
         {
@@ -323,12 +344,265 @@ public static class Bg3LoadOrderService
             {
                 existingDoc = null;
             }
+
+            FileAttributes attrs = File.GetAttributes(lsxPath);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(lsxPath, attrs & ~FileAttributes.ReadOnly);
+            }
         }
 
-        string formattedXml = GenerateModSettingsXml(orderedMods, existingDoc);
-        string tmp = lsxPath + ".tmp";
-        File.WriteAllBytes(tmp, Utf8NoBom.GetBytes(formattedXml));
-        File.Move(tmp, lsxPath, overwrite: true);
+        string formattedXml = GenerateModSettingsXml(orderedMods, existingDoc, dataFolder);
+        byte[] bytes = Utf8NoBom.GetBytes(formattedXml);
+        using (var fs = new FileStream(lsxPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(bytes, 0, bytes.Length);
+            fs.Flush(flushToDisk: true);
+        }
+
+        if (syncLauncherPreferences)
+        {
+            SyncLarianLauncherPreferences(lsxPath);
+        }
+    }
+
+    /// <summary>
+    /// Resolves the Baldur's Gate 3 AppData folder (containing PlayerProfiles\) from a modsettings.lsx path.
+    /// </summary>
+    public static string? ResolveBg3UserDataFolder(string? modSettingsLsxPath)
+    {
+        if (string.IsNullOrWhiteSpace(modSettingsLsxPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            string? current = Path.GetDirectoryName(Path.GetFullPath(modSettingsLsxPath));
+            for (int depth = 0; depth < 4 && !string.IsNullOrEmpty(current); depth++)
+            {
+                string? parent = Path.GetDirectoryName(current);
+                if (string.Equals(Path.GetFileName(current), "PlayerProfiles", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrEmpty(parent))
+                {
+                    return parent;
+                }
+
+                if (Directory.Exists(Path.Combine(current, "PlayerProfiles")))
+                {
+                    return current;
+                }
+
+                current = parent;
+            }
+        }
+        catch
+        {
+            // Non-fatal path resolution guard.
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Deletes BG3's ModCrashSanityCheck folder (identical to BG3ModManager's DeleteModCrashSanityCheck)
+    /// so Patch 7/8 does not reset external modsettings.lsx load orders on startup.
+    /// </summary>
+    public static bool DeleteModCrashSanityCheck(string? modSettingsLsxPath)
+    {
+        string? bg3UserDir = ResolveBg3UserDataFolder(modSettingsLsxPath);
+        if (string.IsNullOrWhiteSpace(bg3UserDir))
+        {
+            return false;
+        }
+
+        string sanityDir = Path.Combine(bg3UserDir, "ModCrashSanityCheck");
+        if (!Directory.Exists(sanityDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            Directory.Delete(sanityDir, recursive: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Mirrors BG3ModManager's UpdateLauncherPreferencesAsync so Larian's Launcher does not overwrite or warn on modded launches.
+    /// </summary>
+    public static bool SyncLarianLauncherPreferences(string? modSettingsLsxPath)
+    {
+        string? bg3UserDir = ResolveBg3UserDataFolder(modSettingsLsxPath);
+        if (string.IsNullOrWhiteSpace(bg3UserDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            string? larianRoot = Path.GetDirectoryName(bg3UserDir);
+            if (string.IsNullOrWhiteSpace(larianRoot))
+            {
+                return false;
+            }
+
+            string prefPath = Path.Combine(larianRoot, "Launcher", "Settings", "preferences.json");
+            if (!File.Exists(prefPath))
+            {
+                return false;
+            }
+
+            string raw = File.ReadAllText(prefPath);
+            if (JsonNode.Parse(raw) is not JsonObject obj)
+            {
+                return false;
+            }
+
+            bool changed = false;
+            static bool SetBool(JsonObject root, string key, bool targetValue)
+            {
+                if (root[key] is JsonValue val && val.TryGetValue<bool>(out bool current) && current == targetValue)
+                {
+                    return false;
+                }
+
+                root[key] = targetValue;
+                return true;
+            }
+
+            changed |= SetBool(obj, "ModsWarningShown", true);
+            changed |= SetBool(obj, "DataWarningShown", true);
+            changed |= SetBool(obj, "DisplayFilesValidationMsg", false);
+            changed |= SetBool(obj, "DisplayModsDetectedMsg", false);
+
+            if (!changed)
+            {
+                return false;
+            }
+
+            string serialized = obj.ToJsonString(JsonOptions)
+                .Replace("\r\n", "\n", StringComparison.Ordinal)
+                .Replace("\n", "\r\n", StringComparison.Ordinal);
+
+            string tmp = prefPath + ".tmp";
+            File.WriteAllBytes(tmp, Utf8NoBom.GetBytes(serialized));
+            File.Move(tmp, prefPath, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Detects stray subdirectories inside BG3's Mods/ folder, which cause the game engine to reset modsettings.lsx.
+    /// </summary>
+    public static List<string> FindModsSubfolders(string? modsFolder)
+    {
+        if (string.IsNullOrWhiteSpace(modsFolder) || !Directory.Exists(modsFolder))
+        {
+            return new List<string>();
+        }
+
+        try
+        {
+            return Directory.GetDirectories(modsFolder, "*", SearchOption.TopDirectoryOnly)
+                .Select(Path.GetFileName)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Cast<string>()
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch
+        {
+            return new List<string>();
+        }
+    }
+
+    /// <summary>
+    /// Resolves live campaign module metadata (GustavX / GustavDev / Gustav) directly from the BG3 Data folder.
+    /// </summary>
+    public static ModuleMetaSummary? ResolveLiveCampaignFromDataFolder(string? dataFolder)
+    {
+        if (string.IsNullOrWhiteSpace(dataFolder) || !Directory.Exists(dataFolder))
+        {
+            return null;
+        }
+
+        try
+        {
+            var candidates = new List<(string PakPath, string ModuleFolder, int Tier, int Major, int Minor)>();
+            foreach (string pakPath in Directory.GetFiles(dataFolder, "*.pak", SearchOption.TopDirectoryOnly))
+            {
+                string fileName = Path.GetFileName(pakPath);
+                Match patchMatch = PatchPakRegex().Match(fileName);
+                if (patchMatch.Success)
+                {
+                    int patch = int.TryParse(patchMatch.Groups["patch"].Value, out int p) ? p : 0;
+                    int hf = int.TryParse(patchMatch.Groups["hf"].Value, out int h) ? h : 0;
+                    candidates.Add((pakPath, "GustavX", 3, patch, hf));
+                }
+                else if (fileName.Equals("GustavX.pak", StringComparison.OrdinalIgnoreCase))
+                {
+                    candidates.Add((pakPath, "GustavX", 2, 0, 0));
+                }
+                else if (fileName.Equals("GustavDev.pak", StringComparison.OrdinalIgnoreCase))
+                {
+                    candidates.Add((pakPath, "GustavDev", 1, 0, 0));
+                }
+                else if (fileName.Equals("Gustav.pak", StringComparison.OrdinalIgnoreCase))
+                {
+                    candidates.Add((pakPath, "Gustav", 0, 0, 0));
+                }
+            }
+
+            foreach (var c in candidates
+                         .OrderByDescending(x => x.Tier)
+                         .ThenByDescending(x => x.Major)
+                         .ThenByDescending(x => x.Minor))
+            {
+                var fi = new FileInfo(c.PakPath);
+                if (!fi.Exists)
+                {
+                    continue;
+                }
+
+                string cacheKey = $"{Path.GetFullPath(c.PakPath)}::{c.ModuleFolder}";
+                long size = fi.Length;
+                long ticks = fi.LastWriteTimeUtc.Ticks;
+
+                ModuleMetaSummary? summary;
+                if (LiveCampaignCache.TryGetValue(cacheKey, out var cached) &&
+                    cached.Size == size &&
+                    cached.Ticks == ticks)
+                {
+                    summary = cached.Summary;
+                }
+                else
+                {
+                    summary = LspkPakReader.ReadModuleMetaLsx(c.PakPath, c.ModuleFolder);
+                    LiveCampaignCache[cacheKey] = (size, ticks, summary);
+                }
+
+                if (summary is not null && !string.IsNullOrWhiteSpace(summary.Uuid))
+                {
+                    return summary;
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal fallback to existing modsettings.lsx or built-in defaults.
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -432,14 +706,17 @@ public static class Bg3LoadOrderService
     /// Generates BG3ModManager-compatible modsettings.lsx XML (UTF-8 declaration, 2-space indent,
     /// single campaign ModuleShortDesc first, active orderable mods following, CRLF line endings).
     /// </summary>
-    public static string GenerateModSettingsXml(IEnumerable<ModEntry> orderedMods, XDocument? existingDoc = null)
+    public static string GenerateModSettingsXml(
+        IEnumerable<ModEntry> orderedMods,
+        XDocument? existingDoc = null,
+        string? dataFolder = null)
     {
         XDocument doc = CreateDefaultModSettingsDocument();
         XElement children = doc.Descendants("node")
             .First(n => string.Equals((string?)n.Attribute("id"), "Mods", StringComparison.OrdinalIgnoreCase))
             .Element("children")!;
 
-        XElement campaignNode = ResolveCampaignModuleElement(existingDoc);
+        XElement campaignNode = ResolveCampaignModuleElement(existingDoc, dataFolder);
         children.Add(campaignNode);
 
         var writtenUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -464,10 +741,11 @@ public static class Bg3LoadOrderService
                 continue;
             }
 
+            string metaName = !string.IsNullOrWhiteSpace(mod.MetaName) ? mod.MetaName : mod.DisplayName;
             children.Add(BuildModuleShortDescElement(
-                folder: !string.IsNullOrWhiteSpace(mod.FolderName) ? mod.FolderName : mod.DisplayName,
+                folder: !string.IsNullOrWhiteSpace(mod.FolderName) ? mod.FolderName : metaName,
                 md5: mod.Md5 ?? string.Empty,
-                name: mod.DisplayName,
+                name: metaName,
                 publishHandle: NormalizePublishHandle(mod.PublishHandle),
                 uuid: uuid,
                 version64: NormalizeVersion64(mod.Version64)));
@@ -507,8 +785,19 @@ public static class Bg3LoadOrderService
                (!string.IsNullOrWhiteSpace(folder) && BaseModuleFolders.Contains(folder.Trim()));
     }
 
-    private static XElement ResolveCampaignModuleElement(XDocument? existingDoc)
+    private static XElement ResolveCampaignModuleElement(XDocument? existingDoc, string? dataFolder)
     {
+        ModuleMetaSummary? liveCampaign = ResolveLiveCampaignFromDataFolder(dataFolder);
+        if (liveCampaign is not null && !string.IsNullOrWhiteSpace(liveCampaign.Uuid))
+        {
+            string folder = !string.IsNullOrWhiteSpace(liveCampaign.Folder) ? liveCampaign.Folder : "GustavX";
+            string name = !string.IsNullOrWhiteSpace(liveCampaign.Name) ? liveCampaign.Name : folder;
+            string md5 = liveCampaign.Md5 ?? string.Empty;
+            string publishHandle = NormalizePublishHandle(liveCampaign.PublishHandle);
+            string version64 = NormalizeVersion64(liveCampaign.Version64, fallback: Patch8GustavXVersion64);
+            return BuildModuleShortDescElement(folder, md5, name, publishHandle, liveCampaign.Uuid.Trim(), version64);
+        }
+
         List<XElement> candidates = existingDoc?
             .Descendants("node")
             .Where(n => string.Equals((string?)n.Attribute("id"), "ModuleShortDesc", StringComparison.OrdinalIgnoreCase))
@@ -535,18 +824,18 @@ public static class Bg3LoadOrderService
             string name = GetAttrValue(matched, "Name") ?? folder;
             string md5 = GetAttrValue(matched, "MD5") ?? string.Empty;
             string publishHandle = NormalizePublishHandle(GetAttrValue(matched, "PublishHandle"));
-            string version64 = NormalizeVersion64(GetAttrValue(matched, "Version64"), fallback: "145241946983020728");
+            string version64 = NormalizeVersion64(GetAttrValue(matched, "Version64"), fallback: Patch8GustavXVersion64);
 
             return BuildModuleShortDescElement(folder, md5, name, publishHandle, uuid, version64);
         }
 
         return BuildModuleShortDescElement(
             folder: "GustavX",
-            md5: "7bda6398eec6be9d83fdc1e9d7f49ca1",
+            md5: Patch8GustavXMd5,
             name: "GustavX",
             publishHandle: "0",
             uuid: "cb555efe-2d9e-131f-8195-a89329d218ea",
-            version64: "145241946983020728");
+            version64: Patch8GustavXVersion64);
     }
 
     private static string NormalizePublishHandle(string? value)

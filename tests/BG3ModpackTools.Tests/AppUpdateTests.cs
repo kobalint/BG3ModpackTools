@@ -166,11 +166,18 @@ internal static class AppUpdateTests
             ("BG3ModpackTools.Core.dll", "NOT_A_PE_DLL"u8.ToArray())
         });
 
+        byte[] incompleteMultiFileZipBytes = BuildZip(new[]
+        {
+            ("BG3ModpackTools.exe", newExeBytes),
+            ("BG3ModpackTools.dll", newAppDllBytes)
+        });
+
         string zipUrl = "https://mock.github.local/dl/BG3ModpackTools.zip";
         string exeUrl = "https://mock.github.local/dl/BG3ModpackTools.exe";
         string badUrl = "https://mock.github.local/dl/corrupt.exe";
         string zipSlipUrl = "https://mock.github.local/dl/slip.zip";
         string badInnerDllUrl = "https://mock.github.local/dl/baddll.zip";
+        string incompleteMultiFileUrl = "https://mock.github.local/dl/incomplete.zip";
 
         using var httpClient = new HttpClient(new MockHttpMessageHandler(req =>
         {
@@ -200,6 +207,11 @@ internal static class AppUpdateTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(badInnerDllZipBytes) };
             }
 
+            if (u == incompleteMultiFileUrl)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(incompleteMultiFileZipBytes) };
+            }
+
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }));
 
@@ -221,10 +233,18 @@ internal static class AppUpdateTests
         TestAssert.True(File.Exists(targetCoreDll + ".old"), "Existing dll backed up as .old during in-process swap");
         TestAssert.Equal("{\"keep\":true}", await File.ReadAllTextAsync(userSettingsPath), "User data/settings.json preserved untouched");
 
+        string customDllOld = Path.Combine(appDir, "CustomRuntime.dll.old");
+        string customDllGuidOld = Path.Combine(appDir, "CustomRuntime.dll.old.1234abcd");
+        await File.WriteAllBytesAsync(customDllOld, "OLD"u8.ToArray());
+        await File.WriteAllBytesAsync(customDllGuidOld, "OLD2"u8.ToArray());
+
         AppUpdateService.CleanupStaleUpdateArtifacts(targetExe);
         TestAssert.False(File.Exists(targetExe + ".old"), "CleanupStaleUpdateArtifacts removes exe .old");
         TestAssert.False(File.Exists(targetAppDll + ".old"), "CleanupStaleUpdateArtifacts removes App dll .old");
         TestAssert.False(File.Exists(targetCoreDll + ".old"), "CleanupStaleUpdateArtifacts removes Core dll .old");
+        TestAssert.False(File.Exists(customDllOld), "CleanupStaleUpdateArtifacts removes arbitrary runtime *.dll.old");
+        TestAssert.False(File.Exists(customDllGuidOld), "CleanupStaleUpdateArtifacts removes fallback *.dll.old.<guid>");
+        TestAssert.Equal("{\"keep\":true}", await File.ReadAllTextAsync(userSettingsPath), "Cleanup leaves data/settings.json untouched");
 
         // 2. Direct .exe download & in-process apply
         var releaseExe = new AppReleaseInfo("v1.6.1", "Release 1.6.1", "", "BG3ModpackTools.exe", exeUrl, newExeBytes.Length, AppUpdateService.ReleasesPageUrl);
@@ -270,6 +290,18 @@ internal static class AppUpdateTests
             threwBadDll = true;
         }
         TestAssert.True(threwBadDll, "Rejects zip containing non-PE inner DLL");
+
+        var releaseIncomplete = new AppReleaseInfo("v1.7.0", "Incomplete", "", "BG3ModpackTools.zip", incompleteMultiFileUrl, incompleteMultiFileZipBytes.Length, AppUpdateService.ReleasesPageUrl);
+        bool threwIncomplete = false;
+        try
+        {
+            await AppUpdateService.DownloadAndStageUpdateAsync(releaseIncomplete, targetExe, httpClient: httpClient);
+        }
+        catch (InvalidDataException)
+        {
+            threwIncomplete = true;
+        }
+        TestAssert.True(threwIncomplete, "Rejects multi-file zip missing .runtimeconfig.json");
 
         // 4. Rejects dotnet.exe host target
         bool threwDotnet = false;

@@ -31,6 +31,7 @@ public sealed class CachedPakRecord
     public OverrideKind OverrideKind { get; set; } = OverrideKind.None;
     public List<string> OverrideReasons { get; set; } = new();
     public bool HasGeneratedSharedAssets { get; set; }
+    public List<string> DependencyUuids { get; set; } = new();
     public string? ParseError { get; set; }
 }
 
@@ -39,7 +40,7 @@ public sealed class CachedPakRecord
 /// </summary>
 public sealed class PakMetadataCache
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public Dictionary<string, CachedPakRecord> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -176,6 +177,7 @@ public static class HashService
                 OverrideKind = cached.OverrideKind,
                 OverrideReasons = cached.OverrideReasons.ToList(),
                 HasGeneratedSharedAssets = cached.HasGeneratedSharedAssets,
+                DependencyUuids = cached.DependencyUuids.ToList(),
                 ParseError = cached.ParseError
             };
 
@@ -216,6 +218,7 @@ public static class HashService
             OverrideKind = parsed.OverrideKind,
             OverrideReasons = parsed.OverrideReasons.ToList(),
             HasGeneratedSharedAssets = parsed.HasGeneratedSharedAssets,
+            DependencyUuids = parsed.DependencyUuids.ToList(),
             ParseError = parsed.ParseError
         };
 

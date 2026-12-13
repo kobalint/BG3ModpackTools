@@ -322,13 +322,22 @@ public static class AppUpdateService
                         ? cleanPath[wrapperPrefix.Length..]
                         : cleanPath;
 
-                    // Keep only top-level runtime files (.exe, .dll, .deps.json, .runtimeconfig.json); skip docs like README.txt.
-                    if (relPath.Contains('/') || !IsAllowedRuntimePayloadFileName(relPath))
+                    if (string.IsNullOrWhiteSpace(relPath) ||
+                        relPath.StartsWith("data/", StringComparison.OrdinalIgnoreCase) ||
+                        relPath.StartsWith("Vault/", StringComparison.OrdinalIgnoreCase) ||
+                        !IsAllowedRuntimePayloadFileName(Path.GetFileName(relPath)))
                     {
                         continue;
                     }
 
-                    string extractedPath = Path.Combine(payloadDir, relPath);
+                    string relOsPath = relPath.Replace('/', Path.DirectorySeparatorChar);
+                    string extractedPath = Path.Combine(payloadDir, relOsPath);
+                    string? extractedDir = Path.GetDirectoryName(extractedPath);
+                    if (!string.IsNullOrEmpty(extractedDir))
+                    {
+                        Directory.CreateDirectory(extractedDir);
+                    }
+
                     await using Stream entryStream = entry.Open();
                     await using FileStream extractedFs = new(extractedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
                     await entryStream.CopyToAsync(extractedFs, cancellationToken).ConfigureAwait(false);
@@ -344,7 +353,7 @@ public static class AppUpdateService
                     stagedFiles.Add(new StagedAppUpdateFile(
                         RelativePath: relPath,
                         StagedSourcePath: extractedPath,
-                        TargetPath: isPrimaryExe ? targetExe : Path.Combine(targetDir, relPath)));
+                        TargetPath: isPrimaryExe ? targetExe : Path.Combine(targetDir, relOsPath)));
                 }
 
                 if (!stagedFiles.Any(f => f.RelativePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
@@ -357,6 +366,28 @@ public static class AppUpdateService
                 {
                     int exeIdx = stagedFiles.FindIndex(f => f.RelativePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
                     stagedFiles[exeIdx] = stagedFiles[exeIdx] with { TargetPath = targetExe };
+                }
+
+                // Multi-file completeness check: if any managed/native companion file was included,
+                // ensure both the main app assembly (<exeStem>.dll) and a .runtimeconfig.json exist.
+                bool hasCompanionFiles = stagedFiles.Any(f =>
+                    f.RelativePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                    f.RelativePath.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase));
+                if (hasCompanionFiles)
+                {
+                    StagedAppUpdateFile primaryExe = stagedFiles.First(f => string.Equals(f.TargetPath, targetExe, StringComparison.OrdinalIgnoreCase));
+                    string expectedAppDll = Path.GetFileNameWithoutExtension(primaryExe.RelativePath) + ".dll";
+                    bool hasMainAppDll = stagedFiles.Any(f =>
+                        string.Equals(Path.GetFileName(f.RelativePath), expectedAppDll, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(Path.GetFileName(f.RelativePath), "BG3ModpackTools.dll", StringComparison.OrdinalIgnoreCase));
+                    bool hasRuntimeConfig = stagedFiles.Any(f =>
+                        f.RelativePath.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase));
+
+                    if (!hasMainAppDll || !hasRuntimeConfig)
+                    {
+                        throw new InvalidDataException(
+                            $"Update archive '{downloadName}' is incomplete for a multi-file deployment (missing {expectedAppDll} or .runtimeconfig.json).");
+                    }
                 }
             }
             else
@@ -405,11 +436,23 @@ public static class AppUpdateService
         {
             foreach (StagedAppUpdateFile file in staged.Files)
             {
+                string? targetParent = Path.GetDirectoryName(file.TargetPath);
+                if (!string.IsNullOrEmpty(targetParent))
+                {
+                    Directory.CreateDirectory(targetParent);
+                }
+
                 string? backupPath = null;
                 if (File.Exists(file.TargetPath))
                 {
-                    backupPath = file.TargetPath + ".old";
-                    TryDeleteFile(backupPath);
+                    string candidateBackup = file.TargetPath + ".old";
+                    TryDeleteFile(candidateBackup);
+                    if (File.Exists(candidateBackup))
+                    {
+                        candidateBackup = file.TargetPath + $".old.{Guid.NewGuid():N}";
+                    }
+
+                    backupPath = candidateBackup;
                     File.Move(file.TargetPath, backupPath, overwrite: true);
                 }
 
@@ -468,7 +511,15 @@ public static class AppUpdateService
             string? targetDir = Path.GetDirectoryName(fullTarget);
             if (!string.IsNullOrEmpty(targetDir) && Directory.Exists(targetDir))
             {
-                foreach (string pattern in new[] { "BG3ModpackTools*.old", "BG3ModpackTools*.new" })
+                foreach (string pattern in new[]
+                         {
+                             "*.exe.old*",
+                             "*.dll.old*",
+                             "*.json.old*",
+                             "*.exe.new",
+                             "*.dll.new",
+                             "*.json.new"
+                         })
                 {
                     foreach (string staleFile in Directory.EnumerateFiles(targetDir, pattern, SearchOption.TopDirectoryOnly))
                     {

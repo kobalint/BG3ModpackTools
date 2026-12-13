@@ -381,14 +381,14 @@ public static class ProfileImportService
                         if (string.Equals(HashService.ComputeFileSha256(activePak), expectedPakSha, StringComparison.OrdinalIgnoreCase))
                         {
                             // Exact same PAK already sits in active Mods/: activate remaining loose parts or reconcile cleanly.
-                            ModLibraryService.ActivateModFromVault(existing, settings);
+                            ModLibraryService.ActivateModFromVault(existing, settings, db);
                         }
                         else
                         {
                             ModLibraryService.ParkActivePakOccupantToVault(activePak, expectedPakSha, settings, db);
                             if (!File.Exists(activePak))
                             {
-                                ModLibraryService.ActivateModFromVault(existing, settings);
+                                ModLibraryService.ActivateModFromVault(existing, settings, db);
                             }
                             else
                             {
@@ -398,7 +398,7 @@ public static class ProfileImportService
                     }
                     else
                     {
-                        ModLibraryService.ActivateModFromVault(existing, settings);
+                        ModLibraryService.ActivateModFromVault(existing, settings, db);
                     }
                 }
 
@@ -481,6 +481,11 @@ public static class ProfileImportService
                 {
                     result.ImportedGameFileCount++;
                 }
+            }
+
+            if (newMod.TrackedFiles.Any(tf => tf.Target == TrackedFileTarget.GameFolder))
+            {
+                GameBinModService.SyncRecoveryMirrorForMod(newMod, settings);
             }
 
             newMod.Location = ModLibraryService.EvaluateModLocation(settings, newMod);

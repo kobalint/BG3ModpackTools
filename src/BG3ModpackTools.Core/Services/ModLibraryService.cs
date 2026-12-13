@@ -71,6 +71,7 @@ public static partial class ModLibraryService
             DisplayName = string.IsNullOrWhiteSpace(info.Name)
                 ? Path.GetFileNameWithoutExtension(info.FileName)
                 : info.Name,
+            MetaName = info.Name,
             Uuid = info.Uuid,
             FolderName = info.Folder,
             Author = info.Author,
@@ -78,6 +79,7 @@ public static partial class ModLibraryService
             VersionString = info.VersionString,
             Md5 = info.Md5,
             PublishHandle = info.PublishHandle,
+            DependencyUuids = info.DependencyUuids.ToList(),
             PakFileName = info.FileName,
             PakSha256 = sha256,
             ContentHash = sha256,
@@ -161,7 +163,12 @@ public static partial class ModLibraryService
             }
         }
 
-        int updated = ReconcileDiskState(settings, db, liveActivePakHashes);
+        GameBinDiscoveryResult gameBinDiscovery = GameBinModService.DiscoverAndAdoptGameBinMods(settings, db);
+        adopted += gameBinDiscovery.AdoptedCount;
+
+        int updated = ReconcileDiskState(settings, db, liveActivePakHashes)
+                      + gameBinDiscovery.UpdatedCount
+                      + gameBinDiscovery.CleanedLegacyBackupCount;
         List<ProfileModUpgradeRecord> upgrades = ReconcileUpdatedProfileMods(settings, db, liveActivePakHashes);
         if (upgrades.Count > 0)
         {
@@ -269,10 +276,16 @@ public static partial class ModLibraryService
                 string activePath = GetActiveTrackedFilePath(settings, tf);
                 if (File.Exists(activePath))
                 {
+                    bool isEditable = EditableConfigExtensions.Contains(Path.GetExtension(tf.RelativePath));
                     bool sizeMatches = tf.FileSizeBytes <= 0 ||
-                                       EditableConfigExtensions.Contains(Path.GetExtension(tf.RelativePath)) ||
+                                       isEditable ||
                                        new FileInfo(activePath).Length == tf.FileSizeBytes;
-                    if (sizeMatches)
+                    bool hashMatches = !sizeMatches ||
+                                       isEditable ||
+                                       tf.Target != TrackedFileTarget.GameFolder ||
+                                       string.IsNullOrWhiteSpace(tf.Sha256) ||
+                                       string.Equals(HashService.ComputeFileSha256(activePath), tf.Sha256, StringComparison.OrdinalIgnoreCase);
+                    if (sizeMatches && hashMatches)
                     {
                         activeParts++;
                     }
@@ -671,9 +684,14 @@ public static partial class ModLibraryService
         List<string> RestoredOriginalFiles,
         List<string> Warnings);
 
-    public static void MoveModToVault(ModEntry mod, AppSettings settings)
+    public static void MoveModToVault(ModEntry mod, AppSettings settings, LibraryDatabase? db = null)
     {
         GameProcessGuard.EnsureGameNotRunning($"moving '{mod.DisplayName}' to Vault");
+
+        if (mod.TrackedFiles.Any(tf => tf.Target == TrackedFileTarget.GameFolder))
+        {
+            GameBinModService.SyncRecoveryMirrorForMod(mod, settings);
+        }
 
         if (!string.IsNullOrWhiteSpace(mod.PakFileName))
         {
@@ -703,22 +721,10 @@ public static partial class ModLibraryService
             }
         }
 
-        // Restore any in-place renamed original game files now that the mod's files are cleared.
+        // Restore any canonical Vault or in-place renamed original game files now that the mod's files are cleared.
         foreach (ReplacedOriginalFileRecord orig in mod.ReplacedOriginalFiles)
         {
-            string root = orig.Target == TrackedFileTarget.DataFolder ? settings.DataFolder : settings.GameFolder;
-            if (string.IsNullOrWhiteSpace(root))
-            {
-                continue;
-            }
-
-            string activeOrig = FileTransactionHelper.ResolveContainedPath(root, orig.RelativePath);
-            string backupOrig = FileTransactionHelper.ResolveContainedPath(root, orig.BackupRelativePath);
-            if (File.Exists(backupOrig) && !File.Exists(activeOrig))
-            {
-                FileTransactionHelper.SafeMoveFile(backupOrig, activeOrig);
-                orig.IsCurrentlyRestored = true;
-            }
+            _ = GameBinModService.RestoreOriginalFile(orig, settings, db);
         }
 
         foreach ((string activeFile, string stopRoot) in touchedDirs)
@@ -773,7 +779,7 @@ public static partial class ModLibraryService
         return record;
     }
 
-    public static void ActivateModFromVault(ModEntry mod, AppSettings settings)
+    public static void ActivateModFromVault(ModEntry mod, AppSettings settings, LibraryDatabase? db = null)
     {
         GameProcessGuard.EnsureGameNotRunning($"activating '{mod.DisplayName}' from Vault");
 
@@ -798,27 +804,23 @@ public static partial class ModLibraryService
             string activeFile = GetActiveTrackedFilePath(settings, tf);
             if (File.Exists(vaultFile))
             {
-                if (File.Exists(activeFile))
+                string vaultSha = !string.IsNullOrWhiteSpace(tf.Sha256)
+                    ? tf.Sha256
+                    : HashService.ComputeFileSha256(vaultFile);
+
+                if (File.Exists(activeFile) ||
+                    mod.ReplacedOriginalFiles.Any(r =>
+                        r.Target == tf.Target &&
+                        string.Equals(r.RelativePath, tf.RelativePath, StringComparison.OrdinalIgnoreCase)) ||
+                    mod.BackupReplacedOriginals)
                 {
-                    string activeSha = HashService.ComputeFileSha256(activeFile);
-                    string vaultSha = HashService.ComputeFileSha256(vaultFile);
-
-                    if (string.Equals(activeSha, vaultSha, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // Identical file already present on disk: replace without creating a redundant self-backup.
-                        File.Delete(activeFile);
-                    }
-                    else
-                    {
-                        bool hasPriorBackup = mod.ReplacedOriginalFiles.Any(r =>
-                            r.Target == tf.Target &&
-                            string.Equals(r.RelativePath, tf.RelativePath, StringComparison.OrdinalIgnoreCase));
-
-                        if (hasPriorBackup || mod.BackupReplacedOriginals)
-                        {
-                            _ = BackupOriginalTrackedFileInPlace(mod, tf, activeFile, settings, activeSha);
-                        }
-                    }
+                    GameBinModService.PrepareActiveTrackedFileReplacement(
+                        activeFile,
+                        tf,
+                        vaultSha,
+                        mod,
+                        settings,
+                        db);
                 }
 
                 FileTransactionHelper.SafeMoveFile(vaultFile, activeFile);
@@ -832,13 +834,18 @@ public static partial class ModLibraryService
             }
         }
 
+        if (mod.TrackedFiles.Any(tf => tf.Target == TrackedFileTarget.GameFolder))
+        {
+            GameBinModService.SyncRecoveryMirrorForMod(mod, settings);
+        }
+
         mod.Location = EvaluateModLocation(settings, mod);
     }
 
     /// <summary>
     /// Safely prepares an active destination path before moving a tracked loose mod file into it:
     /// backs up files owned by another tracked mod into Vault/_backups, deletes exact SHA-256 duplicates cleanly,
-    /// and renames differing existing/original game files in place (.bg3mpm_orig) so uninstall restores them.
+    /// rejects known modded/proxy files as originals, and captures verified vanilla files in Vault\_originals\.
     /// </summary>
     public static void ReplaceActiveTrackedFileSafely(
         string dstFile,
@@ -850,35 +857,15 @@ public static partial class ModLibraryService
         List<string>? backedUpFiles = null,
         List<string>? renamedOriginals = null)
     {
-        if (!File.Exists(dstFile))
-        {
-            return;
-        }
-
-        bool ownedByOtherMod = db.Mods.Any(m =>
-            !string.Equals(m.Id, importingMod.Id, StringComparison.OrdinalIgnoreCase) &&
-            m.TrackedFiles.Any(tf =>
-                tf.Target == rec.Target &&
-                string.Equals(tf.RelativePath, rec.RelativePath, StringComparison.OrdinalIgnoreCase)));
-
-        if (ownedByOtherMod)
-        {
-            BackupFileToVault(dstFile, rec.RelativePath, settings, backedUpFiles);
-            File.Delete(dstFile);
-            return;
-        }
-
-        string existingSha = HashService.ComputeFileSha256(dstFile);
-        if (string.Equals(existingSha, incomingSha256, StringComparison.OrdinalIgnoreCase))
-        {
-            File.Delete(dstFile);
-            return;
-        }
-
-        ReplacedOriginalFileRecord origRec = BackupOriginalTrackedFileInPlace(importingMod, rec, dstFile, settings, existingSha);
-        string targetRoot = rec.Target == TrackedFileTarget.DataFolder ? settings.DataFolder : settings.GameFolder;
-        renamedOriginals?.Add($"{rec.RelativePath} -> {origRec.BackupRelativePath}");
-        backedUpFiles?.Add(FileTransactionHelper.ResolveContainedPath(targetRoot, origRec.BackupRelativePath));
+        GameBinModService.PrepareActiveTrackedFileReplacement(
+            dstFile,
+            rec,
+            incomingSha256,
+            importingMod,
+            settings,
+            db,
+            backedUpFiles,
+            renamedOriginals);
     }
 
     public static void BackupFileToVault(
@@ -964,6 +951,8 @@ public static partial class ModLibraryService
             }
         }
 
+        GameBinModService.DeleteRecoveryMirrorForMod(mod, settings);
+
         foreach (ReplacedOriginalFileRecord orig in mod.ReplacedOriginalFiles)
         {
             string root = orig.Target == TrackedFileTarget.DataFolder ? settings.DataFolder : settings.GameFolder;
@@ -973,21 +962,22 @@ public static partial class ModLibraryService
             }
 
             string activeOrig = FileTransactionHelper.ResolveContainedPath(root, orig.RelativePath);
-            string backupOrig = FileTransactionHelper.ResolveContainedPath(root, orig.BackupRelativePath);
-            if (!File.Exists(backupOrig))
+            if (GameBinModService.RestoreOriginalFile(orig, settings, db))
             {
-                continue;
-            }
-
-            if (!File.Exists(activeOrig))
-            {
-                FileTransactionHelper.SafeMoveFile(backupOrig, activeOrig);
-                orig.IsCurrentlyRestored = true;
                 restoredOriginals.Add(orig.RelativePath);
             }
-            else
+            else if (File.Exists(activeOrig))
             {
-                warnings.Add($"Could not restore '{orig.RelativePath}' because a file already exists there (backup preserved at '{orig.BackupRelativePath}').");
+                bool hasVaultOrLocal =
+                    (!string.IsNullOrWhiteSpace(settings.VaultFolder) &&
+                     File.Exists(GameBinModService.GetCanonicalOriginalVaultPath(settings.VaultFolder, orig.Target, orig.RelativePath))) ||
+                    (!string.IsNullOrWhiteSpace(orig.BackupRelativePath) &&
+                     File.Exists(FileTransactionHelper.ResolveContainedPath(root, orig.BackupRelativePath)));
+
+                if (hasVaultOrLocal)
+                {
+                    warnings.Add($"Could not restore '{orig.RelativePath}' because a file already exists there.");
+                }
             }
         }
 
@@ -1835,7 +1825,12 @@ public static partial class ModLibraryService
         int LsxEntryCount,
         bool LastExportedWritten = false,
         bool Bg3MmLastOrderUpdated = false,
-        string? Bg3MmLastOrderName = null);
+        string? Bg3MmLastOrderName = null,
+        int RefreshedPakMetadataCount = 0,
+        bool DeletedModCrashSanityCheck = false,
+        IReadOnlyList<string>? AutoAddedDependencies = null,
+        IReadOnlyList<string>? MissingDependencies = null,
+        IReadOnlyList<string>? ModsSubfolderWarnings = null);
 
     public sealed record ExportOrderToGameResult(
         bool Success,
@@ -1905,7 +1900,7 @@ public static partial class ModLibraryService
 
         if (occupant is not null)
         {
-            MoveModToVault(occupant, settings);
+            MoveModToVault(occupant, settings, db);
         }
         else
         {
@@ -1914,7 +1909,7 @@ public static partial class ModLibraryService
                 PakInfo oldInfo = LspkPakReader.ReadPakInfo(activePakPath);
                 ModEntry adopted = CreatePakModEntry(oldInfo, existingSha, db, ModLocation.Active);
                 db.Mods.Add(adopted);
-                MoveModToVault(adopted, settings);
+                MoveModToVault(adopted, settings, db);
             }
             catch
             {
@@ -1976,7 +1971,7 @@ public static partial class ModLibraryService
 
             if (oldMod.Location is ModLocation.Active or ModLocation.Partial)
             {
-                MoveModToVault(oldMod, settings);
+                MoveModToVault(oldMod, settings, db);
             }
 
             if (newMod.Location is ModLocation.Vault or ModLocation.Partial)
@@ -2004,11 +1999,11 @@ public static partial class ModLibraryService
 
                     foreach (ModEntry other in overlappingActive)
                     {
-                        MoveModToVault(other, settings);
+                        MoveModToVault(other, settings, db);
                     }
                 }
 
-                ActivateModFromVault(newMod, settings);
+                ActivateModFromVault(newMod, settings, db);
             }
         }
 
@@ -2262,6 +2257,8 @@ public static partial class ModLibraryService
     /// <summary>
     /// Writes a profile's linked BG3ModManager .json load order (updating companion mod links)
     /// and updates BG3's modsettings.lsx if the profile is active (or forced) and LSX syncing is enabled.
+    /// Before writing modsettings.lsx, refreshes live .pak meta.lsx metadata from disk, resolves active
+    /// dependencies, clears ModCrashSanityCheck, and syncs Larian Launcher preferences.
     /// </summary>
     public static LoadOrderSyncResult WriteProfileLoadOrderFiles(
         ModProfile profile,
@@ -2271,7 +2268,8 @@ public static partial class ModLibraryService
         bool writeModSettingsLsxIfActive = true,
         bool? onlyActiveModsInJson = null,
         bool forceWriteModSettingsLsx = false,
-        bool skipBg3MmSettingsIfRunning = true)
+        bool skipBg3MmSettingsIfRunning = true,
+        PakMetadataCache? cache = null)
     {
         if (WouldModifyActiveLoadOrder(
                 profile,
@@ -2339,22 +2337,47 @@ public static partial class ModLibraryService
         string? lsxPath = null;
         int lsxCount = 0;
         var bg3MmSync = new Bg3MmOrderSyncOutcome(false, false, null);
+        int refreshedPakCount = 0;
+        bool deletedSanity = false;
+        var autoAddedDeps = new List<string>();
+        var missingDeps = new List<string>();
+        var subfolderWarnings = new List<string>();
 
         if (writeModSettingsLsxIfActive &&
             settings.SyncModSettingsLsxOnSwitch &&
             !string.IsNullOrWhiteSpace(settings.ModSettingsLsxPath) &&
             (forceWriteModSettingsLsx || isProfileActive))
         {
-            Bg3LoadOrderService.WriteModSettingsLsx(settings.ModSettingsLsxPath, activeOrderableMods);
+            refreshedPakCount = RefreshActivePakMetadataBeforeExport(activeOrderableMods, db, settings, cache);
+
+            List<ModEntry> validatedActive = activeOrderableMods
+                .Where(m => m.Location == ModLocation.Active && !IsJsonCompanionMod(m))
+                .ToList();
+
+            (List<ModEntry> finalExportOrder, List<string> addedDeps, List<string> missing) =
+                ResolveExportDependencies(validatedActive, db, settings);
+            autoAddedDeps.AddRange(addedDeps);
+            missingDeps.AddRange(missing);
+
+            deletedSanity = Bg3LoadOrderService.DeleteModCrashSanityCheck(settings.ModSettingsLsxPath);
+            Bg3LoadOrderService.WriteModSettingsLsx(
+                settings.ModSettingsLsxPath,
+                finalExportOrder,
+                dataFolder: settings.DataFolder,
+                deleteModCrashSanityCheck: false,
+                syncLauncherPreferences: true);
+
             bg3MmSync = Bg3LoadOrderService.SyncBg3ModManagerActiveOrder(
                 settings.OrdersFolder,
                 profile.LinkedOrderJsonPath,
-                activeOrderableMods,
+                finalExportOrder,
                 skipBg3MmSettingsIfRunning);
+
+            subfolderWarnings.AddRange(Bg3LoadOrderService.FindModsSubfolders(settings.ModsFolder));
 
             lsxWritten = true;
             lsxPath = settings.ModSettingsLsxPath;
-            lsxCount = activeOrderableMods.Count;
+            lsxCount = finalExportOrder.Count;
         }
 
         return new LoadOrderSyncResult(
@@ -2366,7 +2389,12 @@ public static partial class ModLibraryService
             lsxCount,
             bg3MmSync.LastExportedWritten,
             bg3MmSync.Bg3MmLastOrderUpdated,
-            bg3MmSync.UpdatedLastOrderName);
+            bg3MmSync.UpdatedLastOrderName,
+            refreshedPakCount,
+            deletedSanity,
+            autoAddedDeps,
+            missingDeps,
+            subfolderWarnings);
     }
 
     /// <summary>
@@ -2378,7 +2406,8 @@ public static partial class ModLibraryService
         AppSettings settings,
         LibraryDatabase db,
         bool allowEmptyOrder = false,
-        bool skipBg3MmSettingsIfRunning = true)
+        bool skipBg3MmSettingsIfRunning = true,
+        PakMetadataCache? cache = null)
     {
         GameProcessGuard.EnsureGameNotRunning($"exporting load order for '{profile.Name}' to game");
 
@@ -2431,7 +2460,8 @@ public static partial class ModLibraryService
                 writeModSettingsLsxIfActive: true,
                 onlyActiveModsInJson: false,
                 forceWriteModSettingsLsx: true,
-                skipBg3MmSettingsIfRunning: skipBg3MmSettingsIfRunning);
+                skipBg3MmSettingsIfRunning: skipBg3MmSettingsIfRunning,
+                cache: cache);
         }
         finally
         {
@@ -2521,11 +2551,318 @@ public static partial class ModLibraryService
             .First();
     }
 
+    /// <summary>
+    /// Refreshes meta.lsx metadata (Version64, MD5, Folder, MetaName, PublishHandle, Dependencies) from
+    /// active .pak files on disk before writing modsettings.lsx so locally rebuilt/updated paks never drift.
+    /// </summary>
+    public static int RefreshActivePakMetadataBeforeExport(
+        IEnumerable<ModEntry> mods,
+        LibraryDatabase db,
+        AppSettings settings,
+        PakMetadataCache? cache = null)
+    {
+        if (string.IsNullOrWhiteSpace(settings.ModsFolder) || !Directory.Exists(settings.ModsFolder))
+        {
+            return 0;
+        }
+
+        int refreshed = 0;
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var toInspect = new List<ModEntry>();
+        foreach (ModEntry m in mods)
+        {
+            if (seenIds.Add(m.Id))
+            {
+                toInspect.Add(m);
+            }
+        }
+
+        foreach (ModEntry m in db.Mods.Where(x => x.Location == ModLocation.Active && !string.IsNullOrWhiteSpace(x.PakFileName)))
+        {
+            if (seenIds.Add(m.Id))
+            {
+                toInspect.Add(m);
+            }
+        }
+
+        foreach (ModEntry mod in toInspect)
+        {
+            if (string.IsNullOrWhiteSpace(mod.PakFileName))
+            {
+                continue;
+            }
+
+            string activePath = GetActivePakPath(settings, mod);
+            if (!File.Exists(activePath))
+            {
+                continue;
+            }
+
+            var fi = new FileInfo(activePath);
+            string fullPath = fi.FullName;
+            long size = fi.Length;
+            long ticks = fi.LastWriteTimeUtc.Ticks;
+
+            PakInfo? info = null;
+            bool cacheHit = false;
+            if (cache is not null &&
+                cache.Entries.TryGetValue(fullPath, out CachedPakRecord? cached) &&
+                cached.MetadataSchemaVersion >= PakMetadataCache.CurrentSchemaVersion &&
+                cached.FileSizeBytes == size &&
+                cached.LastWriteTimeUtcTicks == ticks)
+            {
+                cacheHit = true;
+                info = new PakInfo
+                {
+                    FilePath = fullPath,
+                    FileName = fi.Name,
+                    FileSizeBytes = size,
+                    LastWriteTimeUtc = fi.LastWriteTimeUtc,
+                    LspkVersion = cached.LspkVersion,
+                    FileCount = cached.FileCount,
+                    HasMetaLsx = cached.HasMetaLsx,
+                    HasMetaLsf = cached.HasMetaLsf,
+                    Name = cached.Name,
+                    Uuid = cached.Uuid,
+                    Folder = cached.Folder,
+                    Author = cached.Author,
+                    Description = cached.Description,
+                    Version64 = cached.Version64,
+                    VersionString = cached.VersionString,
+                    Md5 = cached.Md5,
+                    PublishHandle = cached.PublishHandle,
+                    IsDetectedOverride = cached.IsDetectedOverride,
+                    OverrideKind = cached.OverrideKind,
+                    OverrideReasons = cached.OverrideReasons.ToList(),
+                    HasGeneratedSharedAssets = cached.HasGeneratedSharedAssets,
+                    DependencyUuids = cached.DependencyUuids.ToList(),
+                    ParseError = cached.ParseError
+                };
+            }
+            else
+            {
+                info = LspkPakReader.ReadPakInfo(fullPath);
+            }
+
+            if (!string.IsNullOrWhiteSpace(info.ParseError))
+            {
+                continue;
+            }
+
+            bool depsChanged = !mod.DependencyUuids
+                .OrderBy(u => u, StringComparer.OrdinalIgnoreCase)
+                .SequenceEqual(info.DependencyUuids.OrderBy(u => u, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+
+            bool sizeChanged = mod.Kind == ModKind.Pak && size != mod.TotalSizeBytes;
+            bool metaChanged =
+                !string.Equals(mod.Uuid, info.Uuid, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(mod.FolderName, info.Folder, StringComparison.Ordinal) ||
+                (!string.IsNullOrWhiteSpace(info.Name) && !string.Equals(mod.MetaName ?? mod.DisplayName, info.Name, StringComparison.Ordinal)) ||
+                !string.Equals(mod.Version64, info.Version64, StringComparison.Ordinal) ||
+                !string.Equals(mod.Md5 ?? string.Empty, info.Md5 ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(mod.PublishHandle ?? string.Empty, info.PublishHandle ?? string.Empty, StringComparison.Ordinal) ||
+                mod.HasMetaLsx != info.HasMetaLsx ||
+                mod.DetectedOverrideKind != info.OverrideKind ||
+                depsChanged;
+
+            if (sizeChanged || metaChanged)
+            {
+                string freshSha = HashService.ComputeFileSha256(fullPath);
+                mod.PakSha256 = freshSha;
+                if (mod.Kind == ModKind.Pak)
+                {
+                    mod.ContentHash = freshSha;
+                    mod.TotalSizeBytes = size;
+                }
+                else
+                {
+                    mod.TotalSizeBytes = size + mod.TrackedFiles.Sum(tf => tf.FileSizeBytes);
+                }
+
+                RefreshPakMetadata(mod, info);
+
+                if (cache is not null)
+                {
+                    cache.Entries[fullPath] = new CachedPakRecord
+                    {
+                        MetadataSchemaVersion = PakMetadataCache.CurrentSchemaVersion,
+                        FileSizeBytes = size,
+                        LastWriteTimeUtcTicks = ticks,
+                        Sha256 = freshSha,
+                        LspkVersion = info.LspkVersion,
+                        FileCount = info.FileCount,
+                        HasMetaLsx = info.HasMetaLsx,
+                        HasMetaLsf = info.HasMetaLsf,
+                        Name = info.Name,
+                        Uuid = info.Uuid,
+                        Folder = info.Folder,
+                        Author = info.Author,
+                        Description = info.Description,
+                        Version64 = info.Version64,
+                        VersionString = info.VersionString,
+                        Md5 = info.Md5,
+                        PublishHandle = info.PublishHandle,
+                        IsDetectedOverride = info.IsDetectedOverride,
+                        OverrideKind = info.OverrideKind,
+                        OverrideReasons = info.OverrideReasons.ToList(),
+                        HasGeneratedSharedAssets = info.HasGeneratedSharedAssets,
+                        DependencyUuids = info.DependencyUuids.ToList(),
+                        ParseError = info.ParseError
+                    };
+                }
+
+                refreshed++;
+            }
+            else if (!cacheHit && cache is not null)
+            {
+                string existingSha = mod.EffectivePakSha256 ?? string.Empty;
+                if (!string.IsNullOrEmpty(existingSha))
+                {
+                    cache.Entries[fullPath] = new CachedPakRecord
+                    {
+                        MetadataSchemaVersion = PakMetadataCache.CurrentSchemaVersion,
+                        FileSizeBytes = size,
+                        LastWriteTimeUtcTicks = ticks,
+                        Sha256 = existingSha,
+                        LspkVersion = info.LspkVersion,
+                        FileCount = info.FileCount,
+                        HasMetaLsx = info.HasMetaLsx,
+                        HasMetaLsf = info.HasMetaLsf,
+                        Name = info.Name,
+                        Uuid = info.Uuid,
+                        Folder = info.Folder,
+                        Author = info.Author,
+                        Description = info.Description,
+                        Version64 = info.Version64,
+                        VersionString = info.VersionString,
+                        Md5 = info.Md5,
+                        PublishHandle = info.PublishHandle,
+                        IsDetectedOverride = info.IsDetectedOverride,
+                        OverrideKind = info.OverrideKind,
+                        OverrideReasons = info.OverrideReasons.ToList(),
+                        HasGeneratedSharedAssets = info.HasGeneratedSharedAssets,
+                        DependencyUuids = info.DependencyUuids.ToList(),
+                        ParseError = info.ParseError
+                    };
+                }
+            }
+        }
+
+        return refreshed;
+    }
+
+    /// <summary>
+    /// Orders active mods with their active non-base-game Dependencies preceding dependents
+    /// (matching BG3ModManager's BuildOutputList), auto-including active dependency PAKs in Mods/
+    /// and reporting any missing dependency UUIDs.
+    /// </summary>
+    public static (List<ModEntry> FinalOrder, List<string> AutoAddedNames, List<string> MissingDependencyUuids) ResolveExportDependencies(
+        IReadOnlyList<ModEntry> activeOrderableMods,
+        LibraryDatabase db,
+        AppSettings settings)
+    {
+        var activeByUuid = new Dictionary<string, ModEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (ModEntry m in activeOrderableMods)
+        {
+            if (!string.IsNullOrWhiteSpace(m.Uuid))
+            {
+                activeByUuid.TryAdd(m.Uuid.Trim(), m);
+            }
+        }
+
+        foreach (ModEntry m in db.Mods.Where(m => m.Location == ModLocation.Active && !IsJsonCompanionMod(m) && !string.IsNullOrWhiteSpace(m.Uuid)))
+        {
+            if (!string.IsNullOrWhiteSpace(m.PakFileName) &&
+                !string.IsNullOrWhiteSpace(settings.ModsFolder) &&
+                Directory.Exists(settings.ModsFolder) &&
+                !File.Exists(GetActivePakPath(settings, m)))
+            {
+                continue;
+            }
+
+            activeByUuid.TryAdd(m.Uuid!.Trim(), m);
+        }
+
+        var profileUuidSet = activeOrderableMods
+            .Where(m => !string.IsNullOrWhiteSpace(m.Uuid))
+            .Select(m => m.Uuid!.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var output = new List<ModEntry>(activeOrderableMods.Count);
+        var addedUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var autoAddedNames = new List<string>();
+        var missingDeps = new List<string>();
+        var seenMissing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Visit(ModEntry mod, bool isAutoAdded)
+        {
+            if (string.IsNullOrWhiteSpace(mod.Uuid))
+            {
+                return;
+            }
+
+            string uuid = mod.Uuid.Trim();
+            if (addedUuids.Contains(uuid) || !visiting.Add(uuid))
+            {
+                return;
+            }
+
+            foreach (string rawDep in mod.DependencyUuids)
+            {
+                if (string.IsNullOrWhiteSpace(rawDep))
+                {
+                    continue;
+                }
+
+                string depUuid = rawDep.Trim();
+                if (Bg3LoadOrderService.IsBaseGameModule(depUuid, null) ||
+                    addedUuids.Contains(depUuid))
+                {
+                    continue;
+                }
+
+                if (activeByUuid.TryGetValue(depUuid, out ModEntry? depMod))
+                {
+                    Visit(depMod, !profileUuidSet.Contains(depUuid));
+                }
+                else if (!profileUuidSet.Contains(depUuid) && seenMissing.Add(depUuid))
+                {
+                    ModEntry? known = db.Mods.FirstOrDefault(m => string.Equals(m.Uuid?.Trim(), depUuid, StringComparison.OrdinalIgnoreCase));
+                    if (known is { Location: ModLocation.Active, EffectiveOverrideKind: OverrideKind.StandaloneOverride })
+                    {
+                        continue;
+                    }
+
+                    missingDeps.Add(known is not null ? $"{known.DisplayName} ({depUuid})" : depUuid);
+                }
+            }
+
+            visiting.Remove(uuid);
+            if (addedUuids.Add(uuid))
+            {
+                output.Add(mod);
+                if (isAutoAdded)
+                {
+                    autoAddedNames.Add(mod.DisplayName);
+                }
+            }
+        }
+
+        foreach (ModEntry mod in activeOrderableMods)
+        {
+            Visit(mod, isAutoAdded: false);
+        }
+
+        return (output, autoAddedNames, missingDeps);
+    }
+
     private static void RefreshPakMetadata(ModEntry existing, PakInfo info)
     {
         if (!string.IsNullOrWhiteSpace(info.Name))
         {
             existing.DisplayName = info.Name;
+            existing.MetaName = info.Name;
         }
 
         existing.Uuid = info.Uuid ?? existing.Uuid;
@@ -2535,6 +2872,7 @@ public static partial class ModLibraryService
         existing.VersionString = info.VersionString ?? existing.VersionString;
         existing.Md5 = info.Md5 ?? existing.Md5;
         existing.PublishHandle = info.PublishHandle ?? existing.PublishHandle;
+        existing.DependencyUuids = info.DependencyUuids.ToList();
         existing.HasMetaLsx = info.HasMetaLsx;
         existing.IsDetectedOverride = info.IsDetectedOverride;
         existing.DetectedOverrideKind = info.OverrideKind;

@@ -129,7 +129,25 @@ public partial class LibraryView : UserControl
 
         ApplyFilter();
         UpdateRowButtons();
+        GameBinUiHelper.UpdateBanners(
+            _state,
+            GameBinRepairBanner,
+            GameBinRepairTitle,
+            GameBinRepairDesc,
+            RepairGameBinButton,
+            UnassignedGameBinBanner,
+            UnassignedGameBinTitle,
+            UnassignedGameBinDesc);
     }
+
+    private void OnRepairGameBinModsClick(object sender, RoutedEventArgs e)
+        => GameBinUiHelper.RepairDamagedInteractive(_state, Window.GetWindow(this));
+
+    private void OnMoveUnassignedGameModsToVaultClick(object sender, RoutedEventArgs e)
+        => GameBinUiHelper.MoveUnassignedToVaultInteractive(_state, Window.GetWindow(this));
+
+    private void OnAddUnassignedGameModsToProfileClick(object sender, RoutedEventArgs e)
+        => GameBinUiHelper.AddUnassignedToProfileInteractive(_state, Window.GetWindow(this));
 
     private void OnSearchChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
@@ -439,7 +457,7 @@ public partial class LibraryView : UserControl
         {
             foreach (ModEntry mod in mods)
             {
-                ModLibraryService.MoveModToVault(mod, _state.Settings);
+                ModLibraryService.MoveModToVault(mod, _state.Settings, _state.Db);
                 _state.Log(Loc.F("Review.MovedOneLog", mod.DisplayName));
             }
 
@@ -473,7 +491,7 @@ public partial class LibraryView : UserControl
                     continue;
                 }
 
-                ModLibraryService.ActivateModFromVault(mod, _state.Settings);
+                ModLibraryService.ActivateModFromVault(mod, _state.Settings, _state.Db);
                 _state.Log(Loc.F("Profiles.VaultMove.ActivatedLog", mod.DisplayName));
                 activated++;
             }

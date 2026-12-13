@@ -1072,7 +1072,7 @@ public static class ModpackSyncService
             foreach (ModEntry toPark in plan.ModsToParkToVault)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                ModLibraryService.MoveModToVault(toPark, settings);
+                ModLibraryService.MoveModToVault(toPark, settings, db);
                 result.ParkedToVaultCount++;
             }
 
@@ -1123,7 +1123,7 @@ public static class ModpackSyncService
                     existing.Location = ModLibraryService.EvaluateModLocation(settings, existing);
                     if (existing.Location == ModLocation.Vault)
                     {
-                        ModLibraryService.ActivateModFromVault(existing, settings);
+                        ModLibraryService.ActivateModFromVault(existing, settings, db);
                     }
 
                     if (!newProfileModIds.Contains(existing.Id, StringComparer.OrdinalIgnoreCase))

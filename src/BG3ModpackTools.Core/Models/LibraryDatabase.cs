@@ -16,4 +16,9 @@ public sealed class LibraryDatabase
     /// that BG3ModManager omits from its exported Order JSON.
     /// </summary>
     public Dictionary<string, List<string>> JsonOrderCompanionModIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Canonical verified vanilla game files backed up under Vault\_originals\.
+    /// </summary>
+    public List<CanonicalOriginalFileRecord> VanillaOriginals { get; set; } = new();
 }

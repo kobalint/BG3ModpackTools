@@ -137,35 +137,64 @@
             </Border>
         </UniformGrid>
 
-        <!-- #1 Priority Orphaned / Mismatched Data\Patch*.pak Alert Banner -->
-        <Border x:Name="OrphanPatchAlertBanner"
-                Grid.Row="2"
-                Visibility="Collapsed"
-                Background="{DynamicResource BrushBadgeCrimsonBg}"
-                BorderBrush="{DynamicResource BrushCrimson}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="12,8"
-                Margin="0,0,0,10">
-            <DockPanel LastChildFill="True">
-                <Button x:Name="QuarantineOrphanPatchButton"
-                        DockPanel.Dock="Right"
-                        Content="{helpers:Loc Verify.Btn.QuarantinePatchPaks}"
-                        Click="OnQuarantineOrphanPatchClick"
-                        VerticalAlignment="Center"
-                        Margin="12,0,0,0"
-                        Visibility="Collapsed" />
-                <StackPanel>
-                    <TextBlock x:Name="OrphanPatchAlertTitle"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource BrushCrimson}"
-                               TextWrapping="Wrap" />
-                    <TextBlock x:Name="OrphanPatchAlertDetails"
-                               TextWrapping="Wrap"
-                               Margin="0,2,0,0" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
+        <!-- #1 Priority Orphaned / Mismatched Data\Patch*.pak & Game/bin Repair Banners -->
+        <StackPanel Grid.Row="2">
+            <Border x:Name="OrphanPatchAlertBanner"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource BrushBadgeCrimsonBg}"
+                    BorderBrush="{DynamicResource BrushCrimson}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="12,8"
+                    Margin="0,0,0,8">
+                <DockPanel LastChildFill="True">
+                    <Button x:Name="QuarantineOrphanPatchButton"
+                            DockPanel.Dock="Right"
+                            Content="{helpers:Loc Verify.Btn.QuarantinePatchPaks}"
+                            Click="OnQuarantineOrphanPatchClick"
+                            VerticalAlignment="Center"
+                            Margin="12,0,0,0"
+                            Visibility="Collapsed" />
+                    <StackPanel>
+                        <TextBlock x:Name="OrphanPatchAlertTitle"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource BrushCrimson}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="OrphanPatchAlertDetails"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Border x:Name="GameBinRepairBanner"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource BrushBadgeCrimsonBg}"
+                    BorderBrush="{DynamicResource BrushCrimson}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="12,8"
+                    Margin="0,0,0,8">
+                <DockPanel LastChildFill="True">
+                    <Button x:Name="RepairGameBinButton"
+                            DockPanel.Dock="Right"
+                            Style="{StaticResource AccentButton}"
+                            Content="{helpers:Loc GameBin.RepairBanner.Button}"
+                            Click="OnRepairGameBinModsClick"
+                            VerticalAlignment="Center"
+                            Margin="12,0,0,0" />
+                    <StackPanel>
+                        <TextBlock x:Name="GameBinRepairTitle"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource BrushCrimson}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="GameBinRepairDesc"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </StackPanel>
 
         <!-- Sub-View Switcher, Search & Filter Bar -->
         <Grid Grid.Row="3" Margin="0,0,0,8">

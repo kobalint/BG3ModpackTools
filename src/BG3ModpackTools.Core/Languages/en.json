@@ -968,6 +968,27 @@
     "Sync.Log.Cancelled": "Modpack sync cancelled.",
     "Sync.Auto.PublishingFormat": "Auto-syncing changes in '{0}'...",
     "Sync.Auto.UpToDate": "Auto-sync: Remote is already up to date.",
-    "Sync.Log.AutoPublishedFormat": "Auto-published '{0}' Rev {1} ({2} uploaded, {3} removed)."
+    "Sync.Log.AutoPublishedFormat": "Auto-published '{0}' Rev {1} ({2} uploaded, {3} removed).",
+
+    "Profiles.ExportToGame.RefreshedPaksNoteFormat": "• Refreshed live meta.lsx metadata from {0} .pak file(s) on disk.",
+    "Profiles.ExportToGame.SanityClearedNote": "• Cleared leftover ModCrashSanityCheck folder to prevent Patch 8 load-order resets.",
+    "Profiles.ExportToGame.AutoDepsNoteFormat": "• Auto-included {0} active dependency mod(s) before dependents: {1}.",
+    "Profiles.ExportToGame.MissingDepsWarnFormat": "• Warning — Missing dependency module(s): {0}.",
+    "Profiles.ExportToGame.SubfoldersWarnFormat": "• Warning — Subfolder(s) found inside Mods/: {0}. Remove subfolders from Mods/ or BG3 may reset modsettings.lsx.",
+    "Profiles.LoadOrderSync.ExtrasLogFormat": "Export diagnostics: refreshed {0} .pak meta.lsx, sanity folder cleared={1}, auto-added deps={2}.",
+
+    "GameBin.RepairBanner.Title": "Game/bin Mods Replaced or Missing (GOG / Steam Verify Detected)",
+    "GameBin.RepairBanner.DescFormat": "{0} active Game/bin mod(s) ({1}) were reverted to vanilla or removed from Game\\bin\\. Your saved Vault backups allow 1-click restoration without re-importing archives (preserving your .toml configs).",
+    "GameBin.RepairBanner.Button": "Repair Game/bin Mods",
+    "GameBin.Repair.SuccessTitle": "Game/bin Mods Repaired",
+    "GameBin.Repair.SuccessMsgFormat": "Restored {0} Game/bin mod(s) ({1} file(s)): {2}.\n\nPreserved {3} existing config file(s) on disk.",
+    "GameBin.Repair.Log": "Repaired {0} Game/bin mod(s) ({1} file(s), preserved {2} configs): {3}",
+    "GameBin.Repair.ErrorTitle": "Game/bin Repair Error",
+    "GameBin.UnassignedBanner.Title": "Active Game/bin Loose Mods Not in Active Profile",
+    "GameBin.UnassignedBanner.DescFormat": "{0} active Game/bin loose mod(s) ({1}) are installed in Game\\bin\\ but are not assigned to your active profile.",
+    "GameBin.UnassignedBanner.MoveToVault": "Move to Vault",
+    "GameBin.UnassignedBanner.AddToProfile": "Add to Active Profile",
+    "GameBin.Unassigned.MovedToVaultLog": "Moved {0} unassigned Game/bin mod(s) to Vault ({1}) and restored canonical vanilla originals.",
+    "GameBin.Unassigned.AddedToProfileLog": "Added {0} active Game/bin mod(s) to active profile '{1}': {2}"
   }
 }

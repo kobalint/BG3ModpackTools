@@ -605,6 +605,7 @@ public partial class MainWindow : Window
 
         try
         {
+            Bg3LoadOrderService.DeleteModCrashSanityCheck(_state.Settings.ModSettingsLsxPath);
             GameLauncherService.LaunchGame(resolution);
             string rendererLong = Loc.T(resolution.Renderer == Bg3LaunchRenderer.DirectX11 ? "App.Renderer.DirectX11" : "App.Renderer.Vulkan");
             _state.Log(Loc.F("App.StartBg3.Log", rendererLong, resolution.ExecutablePath));

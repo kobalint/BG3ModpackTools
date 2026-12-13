@@ -477,6 +477,12 @@ public partial class MultiplayerVerifyView : UserControl
             _allFindingRows = new();
             _allSystemRows = new();
             UpdateOrphanPatchAlertBanner(null, null);
+            GameBinUiHelper.UpdateBanners(
+                _state,
+                GameBinRepairBanner,
+                GameBinRepairTitle,
+                GameBinRepairDesc,
+                RepairGameBinButton);
             ApplyFiltersAndSubView();
             return;
         }
@@ -549,8 +555,17 @@ public partial class MultiplayerVerifyView : UserControl
         _allSystemRows = cmp?.SystemChecks.Select(c => new SystemCheckRowView { Item = c }).ToList() ?? new();
 
         UpdateOrphanPatchAlertBanner(snap, cmp);
+        GameBinUiHelper.UpdateBanners(
+            _state,
+            GameBinRepairBanner,
+            GameBinRepairTitle,
+            GameBinRepairDesc,
+            RepairGameBinButton);
         ApplyFiltersAndSubView();
     }
+
+    private void OnRepairGameBinModsClick(object sender, RoutedEventArgs e)
+        => GameBinUiHelper.RepairDamagedInteractive(_state, Window.GetWindow(this));
 
     private void UpdateOrphanPatchAlertBanner(VerificationSnapshot? snap, SnapshotComparisonReport? cmp)
     {

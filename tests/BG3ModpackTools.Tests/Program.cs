@@ -23,6 +23,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("ProfileExportTests", ProfileExportTests.RunAllAsync),
     ("ScriptExtenderTests", ScriptExtenderTests.RunAllAsync),
     ("AppUpdateTests", AppUpdateTests.RunAllAsync),
+    ("ModSettingsExportParityTests", ModSettingsExportParityTests.RunAllAsync),
+    ("GameBinModRecoveryTests", GameBinModRecoveryTests.RunAllAsync),
     ("LocalizationTests", () => { LocalizationTests.RunAll(); return Task.CompletedTask; })
 };
 

@@ -73,10 +73,10 @@ Adapts cleanly to compact half-screen Windows Snap (`800 × 880` / `760 × 540`)
 ## Main Features
 
 - **Full `.pak` & Loose File Management:** Install and track both standard `.pak` mods and loose file mods (WASD, Native Camera Tweaks, tattoo replacers, etc.) simply by dragging and dropping downloaded `.pak`, `.zip`, `.7z`, `.rar`, or folder archives into the app window.
-- **Automatic Original File Backups (`.bg3mpm_orig`):** Safely backs up original game files before loose file mods overwrite them, and restores them byte-for-byte when you deactivate or uninstall the mod.
+- **Automatic Original File Backups & Verify Recovery (`Vault\_originals\` & `Vault\_recovery\`):** Safely backs up verified vanilla game files before loose mods overwrite them (ignoring proxy DLLs so originals never get contaminated), discovers already-installed `Game/bin/` loose mods (*Native Mod Loader*, *WASD*, *True Third-Person Camera*, *Native Camera Tweaks*, and `NativeMods/*.dll` plugins), restores originals cleanly when deactivating, and offers 1-click repair after GOG Galaxy / Steam Verify & Repair while preserving your `.toml` configs.
 - **Single-Copy Mod Vault:** Stores inactive mods in a central Vault and manages everything from a single copy — no more duplicating the same mod across multiple load orders. Shared mods stay untouched when switching profiles.
 - **Multi-Version Support:** Keep and manage multiple versions of the same mod side by side for different campaigns, with an inline version dropdown inside Profiles and automatic upgrade detection when a newer version replaces an older active mod.
-- **BG3MM Compatible:** Works seamlessly alongside BG3 Mod Manager — link your BG3MM load order, reorder mods with drag-and-drop or right-click **Send to position**, click **Export Order to Game** for one-click `modsettings.lsx` & `LastExported.json` sync, or press `F5` in BG3MM to refresh.
+- **Full BG3MM Compatibility (`modsettings.lsx` Parity):** Works seamlessly alongside BG3 Mod Manager — link your BG3MM load order, reorder mods with drag-and-drop or right-click **Send to position**, click **Export Order to Game** for full BG3MM (`Ctrl+E`) parity (live `GustavX`/`Patch*.pak` campaign metadata, pre-export `.pak` refresh, `Dependencies` resolution, `ModCrashSanityCheck` cleanup, Launcher sync, `LastExported.json` sync), or press `F5` in BG3MM to refresh.
 - **Multiplayer Sync (LAN & Google Drive):** Share and sync modpacks over your local network (LAN P2P) or via Google Drive / synced cloud folders so you don't have to manually copy files to your friends' PCs after every load order tweak. Optionally include mod config files too.
 - **Game File Inspector (`GustavX` Error Troubleshooting):** Inspect your game directory and compare snapshots with co-op partners to spot leftover or conflicting files — like a stray `hotfix.pak` / `Patch*.pak` blocking you from joining multiplayer lobbies — with one-click backup quarantine.
 - **Full `.7z` Modpack Export & Import:** Bundle any profile (including `.pak`s, loose `Data/Generated` assets, `Game/bin` mods, optional mod configs, and load order JSON) into a single `.7z` archive for easy sharing.
@@ -92,7 +92,16 @@ Adapts cleanly to compact half-screen Windows Snap (`800 × 880` / `760 × 540`)
 2. Run `BG3ModpackTools.exe` — it auto-detects your Baldur's Gate 3 paths and load order files (optional: point to your existing BG3MM load orders folder in Settings).
 3. **Installing Mods:** Drag and drop your downloaded `.pak`, `.zip`, `.7z`, or `.rar` files directly onto the application window so the tool can record and track all installed files cleanly.
 
-> **Tip:** For loose file tracking and clean profile switching to work properly, make sure to install your mods through BG3 Modpack Tools so it can record their files.
+> **Tip:** For loose file tracking and clean profile switching to work properly, make sure to install your mods through BG3 Modpack Tools (or let it auto-detect your `Game/bin/` loose mods on startup) so it can record their files.
+
+### Updating from v1.6.0 or Earlier
+
+> [!IMPORTANT]
+> **Upgrading from `v1.6.0` or older?** Since **`v1.6.1`**, BG3 Modpack Tools ships as a clean **5-file portable package** (`BG3ModpackTools.exe` + companion `.dll` and `.json` files) instead of a single bundled `.exe` to avoid antivirus false positives.
+>
+> The older self-updater in `v1.0.0`–`v1.6.0` only extracted `BG3ModpackTools.exe` and skipped the companion `.dll`/`.json` files, which prevents the app from starting after an in-app update.
+> - **How to upgrade from `v1.6.0` or older:** Download **`BG3ModpackTools.zip`** manually from [**GitHub Releases**](https://github.com/kobalint/BG3ModpackTools/releases/latest) (or NexusMods) and extract **all 5 files** together into your existing folder (keeping your `data\` and `Vault\` folders intact).
+> - **From `v1.6.1` onward:** The built-in auto-updater updates all 5 runtime files automatically.
 
 ### Requirements
 - **OS:** Windows 10 or Windows 11 (x64)
@@ -129,7 +138,7 @@ All application state is stored locally next to `BG3ModpackTools.exe`:
 | `data\library.json` | Single-copy mod database, tracked loose file manifests, `.bg3mpm_orig` backup records, sync config, and profiles |
 | `data\pak-cache.json` | Cached LSPK metadata and file hashes for fast startup scans |
 | `data\languages\*.json` | Optional drop-in custom/community translation files |
-| `Vault\` | Default single-copy `mods-off` storage (`Vault\paks\`, `Vault\data\`, `Vault\game\`, `Vault\_backups\`) |
+| `Vault\` | Default single-copy `mods-off` storage (`Vault\paks\`, `Vault\data\`, `Vault\game\`, `Vault\_originals\`, `Vault\_recovery\`, `Vault\_backups\`) |
 
 ---
 

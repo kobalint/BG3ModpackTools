@@ -232,7 +232,7 @@ public static class ArchiveImportService
 
                             if (!File.Exists(activePath))
                             {
-                                ModLibraryService.ActivateModFromVault(existing, settings);
+                                ModLibraryService.ActivateModFromVault(existing, settings, db);
                             }
                             else
                             {
@@ -419,7 +419,7 @@ public static class ArchiveImportService
                     bool activePakOccupied = activePak is not null && File.Exists(activePak);
                     if (!activePakOccupied)
                     {
-                        ModLibraryService.ActivateModFromVault(existingDup, settings);
+                        ModLibraryService.ActivateModFromVault(existingDup, settings, db);
                     }
                     else
                     {
@@ -544,6 +544,11 @@ public static class ArchiveImportService
             FileTransactionHelper.SafeMoveFile(stageFile, dstFile);
         }
 
+        if (hybrid.TrackedFiles.Any(tf => tf.Target == TrackedFileTarget.GameFolder))
+        {
+            GameBinModService.SyncRecoveryMirrorForMod(hybrid, settings);
+        }
+
         hybrid.Location = ModLibraryService.EvaluateModLocation(settings, hybrid);
         return (hybrid, false);
     }
@@ -599,10 +604,15 @@ public static class ArchiveImportService
         {
             if (installActiveNow && duplicate.Location == ModLocation.Vault)
             {
-                ModLibraryService.ActivateModFromVault(duplicate, settings);
+                ModLibraryService.ActivateModFromVault(duplicate, settings, db);
             }
 
             RepairExistingTrackedFiles(duplicate, stagedMoves, installActiveNow, settings, db, result);
+            if (target == TrackedFileTarget.GameFolder)
+            {
+                GameBinModService.SyncRecoveryMirrorForMod(duplicate, settings);
+            }
+
             duplicate.Location = ModLibraryService.EvaluateModLocation(settings, duplicate);
             return (duplicate, true);
         }
@@ -615,6 +625,15 @@ public static class ArchiveImportService
             baseName = plan.SourceName;
         }
 
+        string? peVersion = target == TrackedFileTarget.GameFolder
+            ? stagedMoves
+                .Where(s => s.Record.RelativePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                            !GameBinModService.NormalizeRelPath(s.Record.RelativePath).Equals(GameBinModService.Bink2OriginalRelPath, StringComparison.OrdinalIgnoreCase))
+                .Select(s => GameBinModService.InspectPeInfo(s.StagePath))
+                .Select(pe => pe.NormalizedVersion ?? pe.FileVersion)
+                .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))
+            : null;
+
         var looseMod = new ModEntry
         {
             Id = HashService.GenerateUniqueModId(compositeHash, db.Mods),
@@ -622,6 +641,7 @@ public static class ArchiveImportService
             DisplayName = !string.IsNullOrWhiteSpace(plan.CustomDisplayName)
                 ? baseName
                 : $"{baseName} ({(target == TrackedFileTarget.DataFolder ? "Data" : "Game")})",
+            VersionString = peVersion,
             ContentHash = compositeHash,
             TotalSizeBytes = totalSize,
             IsDetectedOverride = true,
@@ -659,6 +679,11 @@ public static class ArchiveImportService
             }
 
             FileTransactionHelper.SafeMoveFile(stageFile, dstFile);
+        }
+
+        if (target == TrackedFileTarget.GameFolder)
+        {
+            GameBinModService.SyncRecoveryMirrorForMod(looseMod, settings);
         }
 
         looseMod.Location = ModLibraryService.EvaluateModLocation(settings, looseMod);
@@ -859,7 +884,7 @@ public static class ArchiveImportService
             string? warn = null;
             if (overwritesUnmanaged)
             {
-                warn = "Replaces existing file(s) — originals will be renamed (.bg3mpm_orig) and restored on disable/uninstall.";
+                warn = "Replaces existing file(s) — verified vanilla originals are safely backed up to Vault (_originals) and restored on disable/uninstall.";
             }
             else if (grp.Target == ImportTargetKind.GameFolder && grp.Files.All(f => !f.SrcRel.Contains('/')))
             {

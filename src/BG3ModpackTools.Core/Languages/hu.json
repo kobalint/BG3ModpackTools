@@ -968,6 +968,27 @@
     "Sync.Log.Cancelled": "Modpack szinkronizáció megszakítva.",
     "Sync.Auto.PublishingFormat": "Változások automatikus szinkronizálása: '{0}'...",
     "Sync.Auto.UpToDate": "Automatikus szinkron: minden fájl naprakész.",
-    "Sync.Log.AutoPublishedFormat": "Automatikus feltöltés kész: '{0}' Rev {1} ({2} feltöltve, {3} törölve)."
+    "Sync.Log.AutoPublishedFormat": "Automatikus feltöltés kész: '{0}' Rev {1} ({2} feltöltve, {3} törölve).",
+
+    "Profiles.ExportToGame.RefreshedPaksNoteFormat": "• {0} .pak fájl élő meta.lsx adatai frissítve lemezről.",
+    "Profiles.ExportToGame.SanityClearedNote": "• A visszamaradt ModCrashSanityCheck mappa törölve a Patch 8 reset megelőzéséhez.",
+    "Profiles.ExportToGame.AutoDepsNoteFormat": "• {0} aktív függőség mod automatikusan előre sorolva: {1}.",
+    "Profiles.ExportToGame.MissingDepsWarnFormat": "• Figyelem — Hiányzó függőség mod(ok): {0}.",
+    "Profiles.ExportToGame.SubfoldersWarnFormat": "• Figyelem — Almappa található a Mods/ mappában: {0}. Távolítsd el az almappákat a Mods/-ból, különben a BG3 resetelheti a modsettings.lsx-et.",
+    "Profiles.LoadOrderSync.ExtrasLogFormat": "Export diagnosztika: {0} .pak meta.lsx frissítve, sanity mappa törölve={1}, hozzáadott függőség={2}.",
+
+    "GameBin.RepairBanner.Title": "Game/bin modok felülírva vagy hiányoznak (GOG / Steam Verify észlelve)",
+    "GameBin.RepairBanner.DescFormat": "{0} aktív Game/bin mod ({1}) visszaállt eredeti játékfájlokra vagy eltűnt a Game\\bin\\ mappából. A Széf mentésekből egy kattintással helyreállítható az archívumok újraimportálása nélkül (a .toml beállításaid megmaradnak).",
+    "GameBin.RepairBanner.Button": "Game/bin modok javítása",
+    "GameBin.Repair.SuccessTitle": "Game/bin modok helyreállítva",
+    "GameBin.Repair.SuccessMsgFormat": "{0} Game/bin mod ({1} fájl) sikeresen helyreállítva: {2}.\n\n{3} meglévő konfigurációs fájl érintetlenül megőrizve.",
+    "GameBin.Repair.Log": "{0} Game/bin mod helyreállítva ({1} fájl, {2} config megőrizve): {3}",
+    "GameBin.Repair.ErrorTitle": "Game/bin javítási hiba",
+    "GameBin.UnassignedBanner.Title": "Aktív Game/bin laza modok nincsenek az aktív profilban",
+    "GameBin.UnassignedBanner.DescFormat": "{0} aktív Game/bin laza mod ({1}) telepítve van a Game\\bin\\ mappában, de nem szerepel az aktív profilban.",
+    "GameBin.UnassignedBanner.MoveToVault": "Áthelyezés a Széfbe",
+    "GameBin.UnassignedBanner.AddToProfile": "Hozzáadás az aktív profilhoz",
+    "GameBin.Unassigned.MovedToVaultLog": "{0} profilon kívüli Game/bin mod Széfbe mozgatva ({1}), eredeti játékfájlok visszaállítva.",
+    "GameBin.Unassigned.AddedToProfileLog": "{0} aktív Game/bin mod hozzáadva a(z) '{1}' aktív profilhoz: {2}"
   }
 }
