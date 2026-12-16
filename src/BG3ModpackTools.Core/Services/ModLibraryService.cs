@@ -250,10 +250,7 @@ public static partial class ModLibraryService
                 string fileName = Path.GetFileName(mod.PakFileName);
                 if (liveActivePakHashes is null || !liveActivePakHashes.TryGetValue(fileName, out string? diskSha))
                 {
-                    if (liveActivePakHashes is null)
-                    {
-                        activeParts++;
-                    }
+                    activeParts++;
                 }
                 else if (string.IsNullOrEmpty(mod.EffectivePakSha256) ||
                          string.Equals(diskSha, mod.EffectivePakSha256, StringComparison.OrdinalIgnoreCase))
